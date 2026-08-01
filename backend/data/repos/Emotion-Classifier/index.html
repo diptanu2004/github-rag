@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html>
+  <head>
+    <title>Emotion Classifier</title>
+    <style>
+      body {
+        font-family: "Comic Sans MS", "Segoe UI", cursive, sans-serif;
+        background: #fffafc;
+        color: #444;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        height: 100vh;
+        margin: 0;
+      }
+
+      h1 {
+        color: #ff69b4;
+        font-size: 2rem;
+        margin-bottom: 20px;
+      }
+
+      input[type="file"] {
+        padding: 10px;
+        border: 2px dashed #ffb6c1;
+        border-radius: 10px;
+        background-color: #fff0f5;
+        font-size: 1rem;
+        margin-bottom: 15px;
+        cursor: pointer;
+        transition: background 0.3s;
+      }
+
+      input[type="file"]:hover {
+        background-color: #ffe4e1;
+      }
+
+      button {
+        background-color: #ffb6c1;
+        border: none;
+        border-radius: 20px;
+        padding: 10px 25px;
+        font-size: 1.1rem;
+        color: white;
+        cursor: pointer;
+        box-shadow: 0 4px 8px rgba(255, 182, 193, 0.4);
+        transition: background-color 0.3s, transform 0.2s;
+      }
+
+      button:hover {
+        background-color: #ff69b4;
+        transform: scale(1.05);
+      }
+
+      #predictionResult {
+        margin-top: 25px;
+        font-size: 1.2rem;
+        color: #d63384;
+        font-weight: bold;
+        background-color: #ffe4ec;
+        padding: 10px 20px;
+        border-radius: 15px;
+        box-shadow: 0 2px 5px rgba(255, 182, 193, 0.3);
+      }
+      #previewImage {
+        margin-top: 20px;
+        max-width: 200px;
+        max-height: 200px;
+        border-radius: 15px;
+        box-shadow: 0 4px 10px rgba(255, 192, 203, 0.4);
+        object-fit: cover;
+      }
+    </style>
+  </head>
+
+  <body>
+    <h1>😊 Emotion Classifier</h1>
+    <input type="file" id="imageInput" accept="image/*" onchange="previewSelectedImage()"/>
+    <button onclick="uploadImage()">Classify</button>
+    <img id="previewImage" src="" alt="Uploaded Image" style="display: none" />
+    <p id="predictionResult"></p>
+
+    <script type="text/javascript">
+      function previewSelectedImage() {
+            const input = document.getElementById('imageInput')
+            const preview = document.getElementById('previewImage')
+
+            if (input.files && input.files[0]) {
+                preview.src = URL.createObjectURL(input.files[0])
+                preview.style.display = 'block'
+            }
+        }
+      async function uploadImage() {
+        const input = document.getElementById("imageInput");
+        if (!input.files[0]) {
+          alert("Please select a file to upload!!!");
+          return;
+        }
+
+        const file = input.files[0];
+        const formData = new FormData();
+        formData.append("file", file);
+
+        try {
+          const response = await fetch("http://127.0.0.1:8000/predict-image/", {
+            method: "POST",
+            body: formData,
+          });
+          const result = await response.json();
+          document.getElementById(
+            "predictionResult"
+          ).textContent = `The person in the picture seems: ${result.prediction}`;
+        } catch (error) {
+          console.error("Error: ", error);
+          alert("Failed");
+        }
+      }
+    </script>
+  </body>
+</html>
