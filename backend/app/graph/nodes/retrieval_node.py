@@ -10,7 +10,7 @@ def detect_file_name(query):
 
 
 def retrieval_node(state):
-    query = state["query"]
+    query = state.get("rewritten_query") or state["query"]
     repo_ids = state["selected_repos"]
     query_type = state.get("query_type", "mixed")
     print("Searching repos:", repo_ids)

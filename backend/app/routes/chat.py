@@ -29,26 +29,41 @@ def chat(req: ChatRequest):
     if not repo_ids:
         return {"error": "No indexed repos found"}
 
-    state: GraphState = {
-        "query": query,
-        "repo_ids": repo_ids,
-        "selected_repos": repo_ids,
-        "retrieved_chunks": [],
-        "query_type": "mixed",
-        "chat_history": [],
-        "answer": "",
-        "detected_file": "",
-        "repo_scores": {}
+    graph = build_graph()
+    config = {
+        "configurable": {
+            "thread_id": req.chat_id
+        }
     }
 
-    graph = build_graph()
+    # Check if this thread already has persistent state
+    existing_state = graph.get_state(config)
+
+    if not existing_state.values:
+        # First message: initialize the empty structure
+        state: GraphState = {
+            "query": query,
+            "repo_ids": repo_ids,
+            "selected_repos": repo_ids,
+            "retrieved_chunks": [],
+            "query_type": "mixed",
+            "chat_history": [],
+            "answer": "",
+            "detected_file": "",
+            "repo_scores": {},
+            "route_action": "",
+            "rewritten_query": ""
+        }
+    else:
+        # Continuing conversation: just pass the updated query
+        # LangGraph defaults to merging this over the previous checkpoint
+        state = {
+            "query": query
+        }
+
     result = graph.invoke(
         state,
-        config={
-            "configurable":{
-                "thread_id": req.chat_id
-            }
-        }
+        config=config
     )
 
     return {

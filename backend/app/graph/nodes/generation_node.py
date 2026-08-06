@@ -75,7 +75,13 @@ Answer:
 
     response = llm.invoke(final_prompt.to_string())
 
+    updated_history = history + [
+        {"role": "user", "content": query},
+        {"role": "assistant", "content": response.content}
+    ]
+
     return {
         **state,
-        "answer": response.content
+        "answer": response.content,
+        "chat_history": updated_history
     }

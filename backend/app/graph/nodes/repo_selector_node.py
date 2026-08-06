@@ -17,8 +17,8 @@ def select_repos(query, repos):
 
     return [r[0] for r in scores[:2]], scores[:2]  # top 2 repos
 
-def router_node(state):
-    query = state["query"]
+def repo_selector_node(state):
+    query = state.get("rewritten_query") or state["query"]
 
     # 🔥 if user already selected repos → DO NOT override
     if state.get("selected_repos"):

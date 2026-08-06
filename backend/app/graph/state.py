@@ -10,3 +10,5 @@ class GraphState(TypedDict):
     chat_history: List[Dict]
     detected_file: str
     repo_scores: Dict[str, float]
+    route_action: str
+    rewritten_query: str
