@@ -10,3 +10,8 @@ wheels/
 .venv
 .env
 backend/data/
+tests/artifacts/
+tests/pipelines/tests/artifacts/
+tmp/
+grader_data.txt
+temp_grader.py

@@ -1,0 +1,78 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "title": "Report Schema",
+    "type": "object",
+    "properties": {
+        "overall_score": {
+            "type": "number"
+        },
+        "category_scores": {
+            "type": "object",
+            "additionalProperties": {
+                "type": "number"
+            }
+        },
+        "feedback_per_question": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "id": {
+                        "type": "string"
+                    },
+                    "scores": {
+                        "type": "object",
+                        "properties": {
+                            "correctness": {
+                                "type": "number"
+                            },
+                            "retrieval_quality": {
+                                "type": "number"
+                            },
+                            "completeness": {
+                                "type": "number"
+                            },
+                            "grounding": {
+                                "type": "number"
+                            },
+                            "hallucination_resistance": {
+                                "type": "number"
+                            },
+                            "clarity": {
+                                "type": "number"
+                            }
+                        },
+                        "required": [
+                            "correctness",
+                            "retrieval_quality",
+                            "completeness",
+                            "grounding",
+                            "hallucination_resistance",
+                            "clarity"
+                        ]
+                    },
+                    "feedback": {
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "id",
+                    "scores",
+                    "feedback"
+                ]
+            }
+        },
+        "recommendations": {
+            "type": "array",
+            "items": {
+                "type": "string"
+            }
+        }
+    },
+    "required": [
+        "overall_score",
+        "category_scores",
+        "feedback_per_question",
+        "recommendations"
+    ]
+}

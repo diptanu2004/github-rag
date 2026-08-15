@@ -1,13 +1,19 @@
 from langchain_google_genai import ChatGoogleGenerativeAI
+from langchain_groq import ChatGroq
 from langchain_core.prompts import PromptTemplate
 from dotenv import load_dotenv
+import os
 
 load_dotenv()
 
-llm = ChatGoogleGenerativeAI(model='gemini-2.5-flash')
+if os.getenv("LLM_PROVIDER") == "groq":
+    llm = ChatGroq(model='llama-3.3-70b-versatile', api_key=os.getenv("GROQ_API_KEY"))
+else:
+    llm = ChatGoogleGenerativeAI(model='gemini-2.5-flash', api_key=os.getenv("GOOGLE_API_KEY"))
 
 
 def generation_node(state):
+    print("\n--- ENTERING generation_node ---")
     query = state["query"]
     docs = state["retrieved_chunks"]
     history = state.get("chat_history", [])
@@ -73,7 +79,9 @@ Answer:
         "history": history_text
     })
 
+    print("Calling LLM in generation_node...")
     response = llm.invoke(final_prompt.to_string())
+    print("LLM generation finished!")
 
     updated_history = history + [
         {"role": "user", "content": query},

@@ -1,7 +1,15 @@
 from langchain_google_genai import ChatGoogleGenerativeAI
+from langchain_groq import ChatGroq
 from pydantic import BaseModel, Field
+import os
+from dotenv import load_dotenv
 
-llm = ChatGoogleGenerativeAI(model='gemini-2.5-flash')
+load_dotenv()
+
+if os.getenv("LLM_PROVIDER") == "groq":
+    llm = ChatGroq(model='llama-3.3-70b-versatile', api_key=os.getenv("GROQ_API_KEY"))
+else:
+    llm = ChatGoogleGenerativeAI(model='gemini-2.5-flash', api_key=os.getenv("GOOGLE_API_KEY"))
 
 class RewriteDecision(BaseModel):
     rewritten_query: str = Field(description="The standalone rewritten query.")

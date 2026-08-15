@@ -1,8 +1,16 @@
 from langchain_google_genai import ChatGoogleGenerativeAI
+from langchain_groq import ChatGroq
 from pydantic import BaseModel, Field
 from typing import Literal
+import os
+from dotenv import load_dotenv
 
-llm = ChatGoogleGenerativeAI(model='gemini-2.5-flash')
+load_dotenv()
+
+if os.getenv("LLM_PROVIDER") == "groq":
+    llm = ChatGroq(model='llama-3.3-70b-versatile', api_key=os.getenv("GROQ_API_KEY"))
+else:
+    llm = ChatGoogleGenerativeAI(model='gemini-2.5-flash', api_key=os.getenv("GOOGLE_API_KEY"))
 
 class RouterDecision(BaseModel):
     action: Literal["reuse_context", "retrieve", "rewrite_and_retrieve"] = Field(
@@ -10,11 +18,13 @@ class RouterDecision(BaseModel):
     )
 
 def conversation_router_node(state):
+    print("\n--- ENTERING conversation_router_node ---")
     query = state["query"]
     history = state.get("chat_history", [])
     
     # Circuit breaker for empty history
     if not history:
+        print("Empty history, returning 'retrieve'")
         return {
             **state,
             "route_action": "retrieve",
@@ -39,6 +49,7 @@ def conversation_router_node(state):
     {query}
     """
     
+    print("Calling LLM in conversation router...")
     structured_llm = llm.with_structured_output(RouterDecision)
     decision = structured_llm.invoke(prompt)
     
