@@ -12,10 +12,17 @@ from ...services.llm_factory import get_llm
 # quantised Colab model can ramble past any client timeout.
 llm = get_llm(colab_max_tokens=1536)
 
+# Phrases providers use when a prompt is too long:
+#   vLLM / OpenAI: "This model's maximum context length is ...", code context_length_exceeded
+#   Groq:          "Please reduce the length of the messages or completion."
+#   Gemini:        "The input token count (...) exceeds the maximum number of tokens allowed"
 _CONTEXT_LENGTH_MARKERS = (
     "context length",
     "context_length",
     "maximum context",
+    "context window",
+    "reduce the length",
+    "input token count",
     "too many tokens",
     "token limit",
     "prompt is too long",
@@ -25,10 +32,11 @@ _CONTEXT_LENGTH_MARKERS = (
 def _is_context_length_error(err):
     """True when the model rejected the prompt for being too long.
 
-    Only these are worth retrying with less context. Timeouts and 5xx errors
-    would just fail again, doubling how long the request hangs.
+    Only these are worth retrying with less context. Anything else, including
+    other HTTP 400s (bad key, unsupported parameter, unknown model), timeouts
+    and 5xx errors, would just fail again and double how long the request hangs.
     """
-    if getattr(err, "status_code", None) == 400:
+    if getattr(err, "code", None) == "context_length_exceeded":
         return True
     msg = str(err).lower()
     return any(marker in msg for marker in _CONTEXT_LENGTH_MARKERS)

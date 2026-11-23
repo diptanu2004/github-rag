@@ -98,11 +98,14 @@ def dedupe_chunks(chunks):
 
 
 def fit_to_budget(chunks, budget=None, max_chunks=None):
-    """Take chunks in rank order until the token budget is spent.
+    """Take chunks in rank order while they fit in the token budget.
 
-    Returns (kept_chunks, tokens_used, dropped_count). A single chunk larger
-    than the whole budget is truncated rather than dropped, so a question whose
-    only good hit is one big chunk still gets an answer.
+    A chunk that doesn't fit is skipped, not treated as the end: smaller,
+    lower-ranked chunks after it can still use the remaining budget.
+
+    Returns (kept_chunks, tokens_used, dropped_count). If the top-ranked chunk
+    alone is larger than the whole budget it is truncated rather than dropped,
+    so a question whose only good hit is one big chunk still gets an answer.
     """
     budget = CONTEXT_TOKEN_BUDGET if budget is None else budget
     max_chunks = MAX_CONTEXT_CHUNKS if max_chunks is None else max_chunks
@@ -122,7 +125,8 @@ def fit_to_budget(chunks, budget=None, max_chunks=None):
             used += cost
             continue
 
-        # First chunk alone overflows the budget -> truncate it and stop.
+        # Top-ranked chunk alone overflows the budget -> truncate it. That uses
+        # the whole budget, so nothing else can follow.
         if not kept and remaining > 0:
             marker = "\n... [truncated]"
             # estimate_tokens is len/CHARS_PER_TOKEN + 1, so leave room for the
@@ -134,7 +138,8 @@ def fit_to_budget(chunks, budget=None, max_chunks=None):
             truncated["metadata"]["truncated"] = True
             kept.append(truncated)
             used += remaining
+            break
 
-        break
+        # Too big for what's left: skip it and try the smaller ones after it.
 
     return kept, used, len(chunks) - len(kept)

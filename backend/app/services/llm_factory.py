@@ -2,7 +2,9 @@
 
 LLM_PROVIDER selects the backend:
   gemini (default, also when unset) - needs GOOGLE_API_KEY
-  groq                              - needs GROQ_API_KEY, optional GROQ_MODEL
+  groq                              - needs GROQ_API_KEY; GROQ_MODEL defaults to
+                                      openai/gpt-oss-120b (was llama-3.3-70b-versatile
+                                      before the provider switch moved here)
   colab                             - needs COLAB_BASE_URL (OpenAI-compatible vLLM endpoint)
 """
 import os
@@ -12,6 +14,18 @@ from dotenv import load_dotenv
 load_dotenv()
 
 PROVIDERS = ("gemini", "groq", "colab")
+DEFAULT_GROQ_MODEL = "openai/gpt-oss-120b"
+
+
+def _groq_model():
+    return os.getenv("GROQ_MODEL") or DEFAULT_GROQ_MODEL
+
+
+def _groq_is_gpt_oss():
+    """gpt-oss models are the Groq models here that accept reasoning_effort
+    and json_schema structured output. Others (e.g. llama-3.3-70b-versatile)
+    reject both with HTTP 400."""
+    return "gpt-oss" in _groq_model().lower()
 
 
 def get_provider():
@@ -35,13 +49,19 @@ def get_llm(colab_max_tokens=512):
     if provider == "groq":
         from langchain_groq import ChatGroq
 
+        kwargs = {}
+        if _groq_is_gpt_oss():
+            # Reasoning tokens count against max_tokens; "low" leaves room for
+            # the visible answer instead of ending with finish_reason=length.
+            kwargs["reasoning_effort"] = "low"
+
         return ChatGroq(
-            model=os.getenv("GROQ_MODEL", "openai/gpt-oss-120b"),
+            model=_groq_model(),
             api_key=os.getenv("GROQ_API_KEY"),
             temperature=0,
             max_tokens=2048,
-            reasoning_effort="low",
             timeout=100,
+            **kwargs,
         )
 
     if provider == "colab":
@@ -73,5 +93,11 @@ def get_llm(colab_max_tokens=512):
 
 
 def structured_output_kwargs():
-    """Extra kwargs for with_structured_output on the configured provider."""
-    return {"method": "json_schema"} if get_provider() == "groq" else {}
+    """Extra kwargs for with_structured_output on the configured provider.
+
+    Groq gpt-oss gets json_schema (strict schema output); every other model uses
+    LangChain's default tool-calling method, which llama-3.3 on Groq supports.
+    """
+    if get_provider() == "groq" and _groq_is_gpt_oss():
+        return {"method": "json_schema"}
+    return {}
