@@ -8,6 +8,7 @@ class ChatSaveRequest(BaseModel):
     chat_id: str
     messages: list
     repo_ids: list
+    title: str = ""
 
 @router.get("/")
 def fetch_all_chats():
@@ -19,7 +20,7 @@ def fetch_chat(chat_id: str):
 
 @router.post("/")
 def store_chat(req: ChatSaveRequest):
-    save_chat(req.chat_id, req.messages, req.repo_ids)
+    save_chat(req.chat_id, req.messages, req.repo_ids, req.title)
     return {"status": "saved"}
 
 @router.delete("/{chat_id}")

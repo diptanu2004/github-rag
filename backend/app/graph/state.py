@@ -1,4 +1,4 @@
-from typing import TypedDict, List, Dict
+from typing import TypedDict, List, Dict, Any
 
 class GraphState(TypedDict):
     query: str
@@ -12,3 +12,4 @@ class GraphState(TypedDict):
     repo_scores: Dict[str, float]
     route_action: str
     rewritten_query: str
+    telemetry: Dict[str, Any]

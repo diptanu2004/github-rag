@@ -1,20 +1,30 @@
 import { useState, useEffect } from "react";
 import Sidebar from "../components/Sidebar";
 import ChatWindow from "../components/ChatWindow";
+import { listChats, listRepos, saveChat } from "../api/api";
 
 export default function Home() {
   const [chats, setChats] = useState([]);
   const [activeChat, setActiveChat] = useState(null);
+  const [repos, setRepos] = useState([]);
 
   // 🔥 LOAD CHATS ON START
   useEffect(() => {
-    fetch("http://localhost:8000/chats/")
-      .then(res => res.json())
+    listChats()
+      .then(res => res.data)
       .then(data => {
         setChats(data);
         setActiveChat(data[0] || null);
       })
       .catch(err => console.error("Failed to load chats:", err));
+  }, []);
+
+  // 🔥 Repos live here because both the sidebar (chat titles) and the chat
+  // window (repo chips) need to turn repo_ids into names.
+  useEffect(() => {
+    listRepos()
+      .then(res => setRepos(res.data.repos || []))
+      .catch(err => console.error("Failed to load repos", err));
   }, []);
 
   // 🔥 Handles both new + existing chats
@@ -34,17 +44,12 @@ export default function Home() {
     setActiveChat(updatedChat);
 
     // 🔥 SAVE TO BACKEND (THIS WAS MISSING)
-    fetch("http://localhost:8000/chats", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json"
-      },
-      body: JSON.stringify({
-        chat_id: updatedChat.id,
-        messages: updatedChat.messages,
-        repo_ids: updatedChat.repo_ids || []
-      })
-    }).catch(err => console.error("Failed to save chat:", err));
+    saveChat(
+      updatedChat.id,
+      updatedChat.messages,
+      updatedChat.repo_ids || [],
+      updatedChat.title || ""
+    ).catch(err => console.error("Failed to save chat:", err));
   };
 
   return (
@@ -54,11 +59,14 @@ export default function Home() {
         chats={chats}
         setChats={setChats}
         setActiveChat={setActiveChat}
+        repos={repos}
+        setRepos={setRepos}
       />
 
       <ChatWindow
         activeChat={activeChat}
         updateChat={updateChat}
+        repos={repos}
       />
 
     </div>

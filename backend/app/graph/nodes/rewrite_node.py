@@ -1,15 +1,12 @@
-from langchain_google_genai import ChatGoogleGenerativeAI
-from langchain_groq import ChatGroq
 from pydantic import BaseModel, Field
-import os
-from dotenv import load_dotenv
+import time
 
-load_dotenv()
+from ...services.llm_factory import get_llm, structured_output_kwargs
 
-if os.getenv("LLM_PROVIDER") == "groq":
-    llm = ChatGroq(model='llama-3.3-70b-versatile', api_key=os.getenv("GROQ_API_KEY"))
-else:
-    llm = ChatGoogleGenerativeAI(model='gemini-2.5-flash', api_key=os.getenv("GOOGLE_API_KEY"))
+# The rewriter only emits a single rewritten query.
+llm = get_llm(colab_max_tokens=512)
+
+STRUCTURED_KWARGS = structured_output_kwargs()
 
 class RewriteDecision(BaseModel):
     rewritten_query: str = Field(description="The standalone rewritten query.")
@@ -38,12 +35,25 @@ def rewrite_node(state):
     {query}
     """
     
-    structured_llm = llm.with_structured_output(RewriteDecision)
+    start_time = time.perf_counter()
+    structured_llm = llm.with_structured_output(RewriteDecision, **STRUCTURED_KWARGS)
     result = structured_llm.invoke(prompt)
     
-    print(f"REWRITTEN QUERY: {result.rewritten_query}")
+    elapsed_ms = (time.perf_counter() - start_time) * 1000.0
+    print(f"REWRITTEN QUERY: {result.rewritten_query} ({elapsed_ms:.1f}ms)")
+    
+    telemetry = state.get("telemetry", {})
+    if "timing" not in telemetry:
+        telemetry["timing"] = {}
+    telemetry["timing"]["rewrite_ms"] = elapsed_ms
+    
+    # Update telemetry retrieval info safely
+    if "retrieval" not in telemetry:
+        telemetry["retrieval"] = {}
+    telemetry["retrieval"]["rewritten_query"] = result.rewritten_query
     
     return {
         **state,
-        "rewritten_query": result.rewritten_query
+        "rewritten_query": result.rewritten_query,
+        "telemetry": telemetry
     }

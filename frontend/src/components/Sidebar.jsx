@@ -1,7 +1,18 @@
 import { v4 as uuidv4 } from "uuid";
-import axios from "axios";
+import {
+  indexRepo as indexRepoApi,
+  deleteRepo as deleteRepoApi,
+  deleteChat as deleteChatApi,
+  listRepos,
+} from "../api/api";
+import { chatTitle, repoName } from "../utils/repos";
 
-export default function Sidebar({ chats, setChats, setActiveChat }) {
+export default function Sidebar({ chats, setChats, setActiveChat, repos = [], setRepos }) {
+
+  const refreshRepos = () =>
+    listRepos()
+      .then(res => setRepos(res.data.repos || []))
+      .catch(err => console.error("Failed to load repos", err));
 
   const newChat = () => {
     const id = uuidv4();
@@ -9,7 +20,8 @@ export default function Sidebar({ chats, setChats, setActiveChat }) {
     const chat = {
       id,
       messages: [],
-      repo_ids: []
+      repo_ids: [],
+      title: ""
     };
 
     setChats(prev => [chat, ...prev]);
@@ -23,10 +35,8 @@ export default function Sidebar({ chats, setChats, setActiveChat }) {
     if (!repo_url) return;
 
     try {
-        await axios.post("http://localhost:8000/repos/add", {
-        repo_url,
-        subdirectory: subdir || ""
-        });
+        await indexRepoApi(repo_url, subdir || "");
+        await refreshRepos();
 
         alert("Repo indexed successfully!");
     } catch (e) {
@@ -34,13 +44,17 @@ export default function Sidebar({ chats, setChats, setActiveChat }) {
         alert("Indexing failed");
     }
     };
-  const deleteRepo = async () => {
-    const repo_id = prompt("Enter repo ID to delete:");
-
+  // 🔥 pick the repo by name; the md5 repo_id stays an implementation detail
+  const deleteRepo = async (repo_id) => {
     if (!repo_id) return;
 
+    const repo = repos.find(r => r.repo_id === repo_id);
+
+    if (!confirm(`Delete repo "${repoName(repo)}"?`)) return;
+
     try {
-        await axios.delete(`http://localhost:8000/delete/${repo_id}`);
+        await deleteRepoApi(repo_id);
+        await refreshRepos();
         alert("Repo deleted!");
     } catch (e) {
         console.error(e);
@@ -49,9 +63,7 @@ export default function Sidebar({ chats, setChats, setActiveChat }) {
   };
   const deleteChat = async (chat_id) => {
     try {
-      await fetch(`http://localhost:8000/chats/${chat_id}`, {
-        method: "DELETE"
-      });
+      await deleteChatApi(chat_id);
 
       setChats(prev => prev.filter(c => c.id !== chat_id));
 
@@ -75,9 +87,22 @@ export default function Sidebar({ chats, setChats, setActiveChat }) {
           + Index Repo
         </button>
 
-        <button onClick={deleteRepo} className="w-full bg-red-600 p-2 rounded">
-          🗑 Delete Repo
-        </button>
+        <select
+          onChange={(e) => {
+            deleteRepo(e.target.value);
+            e.target.value = "";
+          }}
+          className="w-full bg-red-600 p-2 rounded"
+          defaultValue=""
+        >
+          <option value="" disabled>🗑 Delete Repo</option>
+
+          {repos.map((r) => (
+            <option key={r.repo_id} value={r.repo_id}>
+              {repoName(r)}
+            </option>
+          ))}
+        </select>
       </div>
 
       <div className="space-y-2">
@@ -91,7 +116,7 @@ export default function Sidebar({ chats, setChats, setActiveChat }) {
               onClick={() => setActiveChat(chat)}
               className="flex-1 truncate"
             >
-              Chat {chat.id}
+              {chatTitle(chat, repos)}
             </div>
 
             {/* Delete button */}

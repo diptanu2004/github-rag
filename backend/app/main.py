@@ -13,9 +13,16 @@ app = FastAPI(title="GitHub RAG App")
 
 from fastapi.middleware.cors import CORSMiddleware
 
+# 5173 is Vite's default; the extra ports let the dev server start elsewhere when
+# that one is already taken. Override the whole list with FRONTEND_ORIGINS.
+FRONTEND_ORIGINS = os.getenv(
+    "FRONTEND_ORIGINS",
+    "http://localhost:5173,http://localhost:5174,http://localhost:5175",
+).split(",")
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173"],  
+    allow_origins=[o.strip() for o in FRONTEND_ORIGINS if o.strip()],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

@@ -1,30 +1,20 @@
 import { useState, useEffect, useRef } from "react";
-import axios from "axios";
+import { sendQuery } from "../api/api";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Prism as SyntaxHighlighter } from "react-syntax-highlighter";
 import { oneDark } from "react-syntax-highlighter/dist/esm/styles/prism";
+import { buildChatTitle, chatTitle, repoName, repoNameById } from "../utils/repos";
 
-export default function ChatWindow({ activeChat, updateChat }) {
+export default function ChatWindow({ activeChat, updateChat, repos = [] }) {
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
-  const [availableRepos, setAvailableRepos] = useState([]);
   const bottomRef = useRef(null);
 
   // 🔽 auto scroll
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [activeChat]);
-
-  // 🔽 fetch repos (you should have /repos endpoint)
-  useEffect(() => {
-    axios.get("http://localhost:8000/repos/")
-      .then(res => {
-        console.log("Repos:", res.data.repos);
-        setAvailableRepos(res.data.repos);
-  })
-      .catch(err => console.error("Failed to load repos", err));
-  }, []);
 
   const addRepo = (repo_id) => {
     if (!activeChat.repo_ids.includes(repo_id)) {
@@ -58,6 +48,8 @@ export default function ChatWindow({ activeChat, updateChat }) {
     const updatedChat = {
       ...activeChat,
       messages: [...activeChat.messages, newMsg],
+      // 🔥 name the chat after its repos + opening question, once
+      title: activeChat.title || buildChatTitle(repos, activeChat.repo_ids, input),
     };
 
     updateChat(updatedChat);
@@ -65,11 +57,7 @@ export default function ChatWindow({ activeChat, updateChat }) {
     setLoading(true);
 
     try {
-      const res = await axios.post("http://localhost:8000/chat/", {
-        query: input,
-        chat_id: activeChat.id,
-        repo_ids: activeChat.repo_ids, // 🔥 CRITICAL
-      });
+      const res = await sendQuery(input, activeChat.id, activeChat.repo_ids);
 
       const botMsg = {
         role: "assistant",
@@ -111,6 +99,11 @@ export default function ChatWindow({ activeChat, updateChat }) {
   return (
     <div className="flex flex-col h-full flex-1 bg-gray-100">
 
+      {/* 🔥 CHAT TITLE */}
+      <div className="px-4 py-3 border-b bg-white font-semibold truncate">
+        {chatTitle(activeChat, repos)}
+      </div>
+
       {/* 🔥 REPO BAR */}
       <div className="flex flex-wrap items-center gap-2 p-3 border-b bg-gray-800 text-white">
 
@@ -120,7 +113,7 @@ export default function ChatWindow({ activeChat, updateChat }) {
             key={repo}
             className="bg-blue-600 px-2 py-1 rounded text-sm flex items-center gap-2"
           >
-            {repo}
+            {repoNameById(repos, repo)}
             <button
               onClick={() => removeRepo(repo)}
               className="text-red-300 hover:text-red-500"
@@ -138,9 +131,9 @@ export default function ChatWindow({ activeChat, updateChat }) {
         >
           <option value="" disabled>Add repo</option>
 
-          {availableRepos.map((r) => (
+          {repos.map((r) => (
             <option key={r.repo_id} value={r.repo_id}>
-              {r.repo_url.split("/").pop()}
+              {repoName(r)}
             </option>
           ))}
         </select>

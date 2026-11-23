@@ -17,5 +17,3 @@ def clone_repo(repo_url: str) -> str:
     Repo.clone_from(repo_url, local_path)
 
     return local_path
-
-clone_repo("https://github.com/diptanu2004/Langchain_tuts.git")

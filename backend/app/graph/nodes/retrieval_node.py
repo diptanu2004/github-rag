@@ -1,6 +1,7 @@
 from ...services.embedding_service import embed_query
 from ...services.retrieval_service import retrieve_chunks
 import re
+import time
 
 
 def detect_file_name(query):
@@ -10,6 +11,7 @@ def detect_file_name(query):
 
 
 def retrieval_node(state):
+    start_time = time.perf_counter()
     query = state.get("rewritten_query") or state["query"]
     repo_ids = state["selected_repos"]
     query_type = state.get("query_type", "mixed")
@@ -29,7 +31,7 @@ def retrieval_node(state):
             chunks = retrieve_chunks(
                 query_embedding=query_embedding,
                 repo_id=repo_id,
-                top_k=10,
+                top_k=20,
                 where={"filename": detected_file}
             )
 
@@ -42,14 +44,14 @@ def retrieval_node(state):
                 chunks = retrieve_chunks(
                     query_embedding=query_embedding,
                     repo_id=repo_id,
-                    top_k=5
+                    top_k=20
                 )
 
         else:
             chunks = retrieve_chunks(
                 query_embedding=query_embedding,
                 repo_id=repo_id,
-                top_k=5
+                top_k=20
             )
 
         # post-processing
@@ -71,15 +73,42 @@ def retrieval_node(state):
 
         for chunk in filtered_chunks:
             chunk["metadata"]["repo_id"] = repo_id
+            
+            # 🔥 TELEMETRY METADATA BUGFIX: Re-assemble source fully because retrieval drops it
+            if "source" not in chunk["metadata"] and "filename" in chunk["metadata"]:
+                chunk["metadata"]["source"] = chunk["metadata"]["filename"]
+                
             all_chunks.append(chunk)
     
-    print("Sample metadata:", all_chunks[0]["metadata"])
-    for c in all_chunks:
-        if 'ipynb' in c['metadata']['filename']:
-            print(c['metadata']['filename'])
+    print(f"Sample metadata: {all_chunks[0]['metadata']}" if all_chunks else "No chunks retrieved")
+    
+    telemetry = state.get("telemetry", {})
+    if "timing" not in telemetry:
+        telemetry["timing"] = {}
+        
+    elapsed_ms = (time.perf_counter() - start_time) * 1000.0
+    telemetry["timing"]["retrieval_ms"] = elapsed_ms
+    
+    # Always mark retrieval performed because we went through this node
+    telemetry["retrieval_performed"] = True
+    
+    # Serialize retrieved documents cleanly for evaluation payload without the gigantic string content
+    retrieved_docs_telemetry = []
+    for rank, c in enumerate(all_chunks, start=1):
+        retrieved_docs_telemetry.append({
+            "rank": rank,
+            "file_path": c["metadata"].get("source", c["metadata"].get("filename", "unknown")),
+            "chunk_id": c["metadata"].get("chunk_id", "unknown"),
+            "score": 1.0 - c.get("distance", 1.0)  # cosine similarity; see retrieval_service
+        })
+        
+    if "retrieval" not in telemetry:
+        telemetry["retrieval"] = {}
+    telemetry["retrieval"]["documents"] = retrieved_docs_telemetry
 
     return {
         **state,
         "retrieved_chunks": all_chunks,
-        "detected_file": detected_file
+        "detected_file": detected_file,
+        "telemetry": telemetry
     }

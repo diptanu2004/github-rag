@@ -1,16 +1,13 @@
-from langchain_google_genai import ChatGoogleGenerativeAI
-from langchain_groq import ChatGroq
 from pydantic import BaseModel, Field
 from typing import Literal
-import os
-from dotenv import load_dotenv
+import time
 
-load_dotenv()
+from ...services.llm_factory import get_llm, structured_output_kwargs
 
-if os.getenv("LLM_PROVIDER") == "groq":
-    llm = ChatGroq(model='llama-3.3-70b-versatile', api_key=os.getenv("GROQ_API_KEY"))
-else:
-    llm = ChatGoogleGenerativeAI(model='gemini-2.5-flash', api_key=os.getenv("GOOGLE_API_KEY"))
+# The router only emits a short structured decision.
+llm = get_llm(colab_max_tokens=512)
+
+STRUCTURED_KWARGS = structured_output_kwargs()
 
 class RouterDecision(BaseModel):
     action: Literal["reuse_context", "retrieve", "rewrite_and_retrieve"] = Field(
@@ -49,14 +46,23 @@ def conversation_router_node(state):
     {query}
     """
     
+    start_time = time.perf_counter()
     print("Calling LLM in conversation router...")
-    structured_llm = llm.with_structured_output(RouterDecision)
+    structured_llm = llm.with_structured_output(RouterDecision, **STRUCTURED_KWARGS)
     decision = structured_llm.invoke(prompt)
     
-    print(f"ROUTER DECISION: {decision.action}")
+    elapsed_ms = (time.perf_counter() - start_time) * 1000.0
+    print(f"ROUTER DECISION: {decision.action} ({elapsed_ms:.1f}ms)")
+    
+    telemetry = state.get("telemetry", {})
+    if "timing" not in telemetry:
+        telemetry["timing"] = {}
+    telemetry["timing"]["router_ms"] = elapsed_ms
+    telemetry["router_action"] = decision.action
     
     return {
         **state,
         "route_action": decision.action,
-        "rewritten_query": ""  # Always reset by default
+        "rewritten_query": "",  # Always reset by default
+        "telemetry": telemetry
     }

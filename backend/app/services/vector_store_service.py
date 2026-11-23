@@ -9,7 +9,16 @@ client = chromadb.PersistentClient(path=VECTOR_DB_DIR)
 
 
 def get_collection(repo_id: str):
-    return client.get_or_create_collection(name=repo_id)
+    # The metric only applies when a collection is first created. Collections
+    # made before this setting stay on squared L2 until the repo is reindexed;
+    # retrieval_service converts their distances so scores are comparable.
+    return client.get_or_create_collection(name=repo_id, metadata={"hnsw:space": "cosine"})
+
+
+def collection_space(collection):
+    """The distance metric a collection was created with: "cosine", "l2" or "ip"."""
+    config = collection.configuration_json or {}
+    return config.get("hnsw", {}).get("space") or (collection.metadata or {}).get("hnsw:space", "l2")
 
 def add_chunks(repo_id, chunks, embeddings, batch_size=500):
     collection = get_collection(repo_id)

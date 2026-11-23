@@ -1,5 +1,6 @@
 from ....data.repos.repos_manager import load_registry
 from ...services.embedding_service import embed_query
+import time
 
 def cosine_similarity(a, b):
     return sum(x*y for x, y in zip(a, b))
@@ -18,8 +19,9 @@ def select_repos(query, repos):
     return [r[0] for r in scores[:2]], scores[:2]  # top 2 repos
 
 def repo_selector_node(state):
+    start_time = time.perf_counter()
     query = state.get("rewritten_query") or state["query"]
-
+    
     # 🔥 if user already selected repos → DO NOT override
     if state.get("selected_repos"):
         selected_repo_ids = state["selected_repos"]
@@ -47,9 +49,22 @@ def repo_selector_node(state):
     else:
         query_type = "mixed"
 
+    elapsed_ms = (time.perf_counter() - start_time) * 1000.0
+    
+    telemetry = state.get("telemetry", {})
+    if "timing" not in telemetry:
+        telemetry["timing"] = {}
+    telemetry["timing"]["repo_selector_ms"] = elapsed_ms
+    
+    if "retrieval" not in telemetry:
+        telemetry["retrieval"] = {}
+    telemetry["retrieval"]["query"] = query
+    telemetry["retrieval"]["repositories"] = selected_repo_ids
+
     return {
         **state,
         "selected_repos": selected_repo_ids,   # ✅ correct
         "query_type": query_type,
-        "repo_scores": repo_scores
+        "repo_scores": repo_scores,
+        "telemetry": telemetry
     }
