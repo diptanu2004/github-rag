@@ -14,3 +14,8 @@ tests/artifacts/
 tmp/
 
 *.log
+
+# Personal planning docs
+RIE_PLAN.md
+RIE_PLAN_v2.md
+SECURITY_REVIEW.md

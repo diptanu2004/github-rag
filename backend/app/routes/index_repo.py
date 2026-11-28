@@ -1,8 +1,9 @@
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 from ...data.repos.repos_manager import add_repo, get_repo, load_registry
 from ..pipelines.indexing_pipeline import run_indexing
+from ..services.path_safety import UnsafePathError, normalize_subdir
 
 router = APIRouter()
 
@@ -13,7 +14,12 @@ class RepoRequest(BaseModel):
 @router.post("/add")
 def add_repo_api(request: RepoRequest):
     repo_url = request.repo_url
-    subdir = request.subdir
+
+    # Reject unsafe subdirs before anything is registered or cloned.
+    try:
+        subdir = normalize_subdir(request.subdir)
+    except UnsafePathError as e:
+        raise HTTPException(status_code=400, detail=str(e))
 
     repo_id = add_repo(repo_url, subdir)
     repo_meta = get_repo(repo_id)

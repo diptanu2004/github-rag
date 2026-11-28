@@ -70,7 +70,7 @@ def run_indexing(repo_url: str, repo_id: str, subdirectory: str = ""):
     
 
     # Step 1: Clone repo
-    repo_path = clone_repo(repo_url)
+    repo_path = clone_repo(repo_url, repo_id)
 
     # Step 2: Get all relevant files
     files = get_all_files(repo_path, subdirectory)

@@ -6,6 +6,8 @@ import json
 import langchain
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 
+from .path_safety import is_link, is_within, resolve_subdir
+
 CODE_EXTENSIONS = {".py", ".js", ".java", ".cpp", ".c", ".rb", ".go", ".ts"}
 DOC_EXTENSIONS = {".md", ".txt", ".rst", ".docx", ".pdf"}
 NOTEBOOK_EXTENSIONS = {".ipynb"}
@@ -15,20 +17,31 @@ ALL_EXTENSIONS = CODE_EXTENSIONS.union(DOC_EXTENSIONS).union(NOTEBOOK_EXTENSIONS
 EXCLUDED_DIRS = {".git", "node_modules", "venv", ".venv", "__pycache__", "dist", "build", ".agent", ".agents", "artifacts"}
 
 def get_all_files(repo_path, subdirectory=""):
+    """Indexable files under repo_path/subdirectory.
+
+    Symlinks and junctions are skipped, and every file must resolve inside
+    repo_path, so neither the subdirectory nor repo content can pull in files
+    from elsewhere on the server.
+    """
     files_list = []
-    print(f"🔍 Scanning for files in: {repo_path} with subdirectory: {subdirectory}")
+    scan_root = resolve_subdir(repo_path, subdirectory)
 
-    if subdirectory:
-        repo_path = os.path.join(repo_path, subdirectory)
-    
-    print(f"🔍 Scanning for files in: {repo_path}")
+    print(f"🔍 Scanning for files in: {scan_root}")
 
-    for root, dirs, files in os.walk(repo_path):
-        dirs[:] = [d for d in dirs if d not in EXCLUDED_DIRS]
+    for root, dirs, files in os.walk(scan_root):
+        dirs[:] = [
+            d for d in dirs
+            if d not in EXCLUDED_DIRS and not is_link(os.path.join(root, d))
+        ]
 
         for file in files:
-            if any(file.endswith(ext) for ext in ALL_EXTENSIONS):
-                files_list.append(os.path.join(root, file))
+            if not any(file.endswith(ext) for ext in ALL_EXTENSIONS):
+                continue
+            path = os.path.join(root, file)
+            if is_link(path) or not os.path.isfile(path) or not is_within(repo_path, path):
+                print(f"⚠️ Skipping link or out-of-repo file: {path}")
+                continue
+            files_list.append(path)
 
     print("files detected\n")
     for file in files_list:

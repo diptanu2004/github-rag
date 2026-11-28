@@ -19,3 +19,12 @@ dependencies = [
     "langchain-groq>=1.1.2",
     "langchain-openai>=1.6.1",
 ]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
