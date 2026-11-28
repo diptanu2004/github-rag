@@ -1,0 +1,9 @@
+from pathlib import Path
+
+# Anchored to the repo root so output never depends on the working directory
+# (the old pipeline wrote into tests/pipelines/tests/artifacts/ by accident).
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+ARTIFACTS_DIR = PROJECT_ROOT / "eval_artifacts"
+GRAPHS_DIR = ARTIFACTS_DIR / "graphs"
+RENDERS_DIR = ARTIFACTS_DIR / "renders"
+SAMPLES_DIR = ARTIFACTS_DIR / "samples"

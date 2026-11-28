@@ -19,3 +19,6 @@ tmp/
 RIE_PLAN.md
 RIE_PLAN_v2.md
 SECURITY_REVIEW.md
+
+# Eval harness output (graphs, renders, runs)
+eval_artifacts/
