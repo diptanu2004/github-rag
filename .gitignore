@@ -9,7 +9,12 @@ wheels/
 # Virtual environments
 .venv
 .env
-backend/data/
+# Runtime data (registry, chat DBs, vector store, cloned repos), but keep
+# repos_manager.py: the backend imports it.
+backend/data/*
+!backend/data/repos/
+backend/data/repos/*
+!backend/data/repos/repos_manager.py
 tests/artifacts/
 tmp/
 
