@@ -20,6 +20,9 @@ from .providers import parse_spec, resolve
 
 MAX_SDK_RETRIES = 5
 _last_call = {}  # provider name -> monotonic time of its last request (shared by clients of one provider)
+_token_log = {}  # model label -> deque[(monotonic time, tokens)] of the last minute
+TPM_HEADROOM = 0.85
+EST_OUTPUT_TOKENS = 800  # completion estimate before the reply is known (reasoning included)
 
 
 class LLMError(RuntimeError):
@@ -94,6 +97,31 @@ class ChatClient:
             self._sleep(gap - (now - last))
         _last_call[self.provider.name] = self._clock()
 
+    def _pace_tokens(self, estimate):
+        """Wait until this model's last-minute token use leaves room for `estimate`
+        (Groq's free tier allows 8k tokens/minute per model; 429 retries alone can
+        stall a long run)."""
+        if not self.provider.tpm:
+            return
+        from collections import deque
+
+        window = _token_log.setdefault(self.label, deque())
+        budget = self.provider.tpm * TPM_HEADROOM
+        while True:
+            now = self._clock()
+            while window and now - window[0][0] >= 60:
+                window.popleft()
+            used = sum(t for _, t in window)
+            if not window or used + estimate <= budget:
+                return
+            self._sleep(max(0.5, 60 - (now - window[0][0]) + 0.5))
+
+    def _record_tokens(self, tokens):
+        if self.provider.tpm:
+            from collections import deque
+
+            _token_log.setdefault(self.label, deque()).append((self._clock(), tokens))
+
     def complete(self, messages, json_mode=False, max_tokens=1024, temperature=0.0) -> Reply:
         payload = {"messages": messages, "json": json_mode, "max_tokens": max_tokens, "temperature": temperature}
         key = cache_key(self.label, payload)
@@ -103,6 +131,8 @@ class ChatClient:
                 self.stats["cached"] += 1
                 return Reply(hit["text"], hit["finish"], hit["usage"], cached=True)
 
+        estimate = sum(len(m.get("content") or "") for m in messages) // 4 + min(max_tokens, EST_OUTPUT_TOKENS)
+        self._pace_tokens(estimate)
         started = self._clock()
         resp = self._create(messages, json_mode, max_tokens, temperature)
         choice = resp.choices[0]
@@ -110,6 +140,7 @@ class ChatClient:
         usage = {}
         if resp.usage is not None:
             usage = {"prompt": resp.usage.prompt_tokens or 0, "completion": resp.usage.completion_tokens or 0}
+        self._record_tokens(usage.get("prompt", 0) + usage.get("completion", 0) or estimate)
         self.stats["calls"] += 1
         self.stats["prompt_tokens"] += usage.get("prompt", 0)
         self.stats["completion_tokens"] += usage.get("completion", 0)
@@ -201,3 +232,4 @@ def get_client(spec, cache=None, env=None) -> ChatClient:
 def reset_clients():
     _clients.clear()
     _last_call.clear()
+    _token_log.clear()

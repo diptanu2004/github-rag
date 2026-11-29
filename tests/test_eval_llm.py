@@ -163,3 +163,25 @@ def test_requests_are_paced_per_provider():
     c.complete([{"role": "user", "content": "1"}])
     c.complete([{"role": "user", "content": "2"}])
     assert slept == [round(60 / 25, 2)]
+
+
+def test_groq_calls_are_paced_by_tokens_per_minute():
+    now = [100.0]
+    slept = []
+
+    def sleep(s):
+        slept.append(s)
+        now[0] += s
+
+    def reply(req, body):
+        resp = chat_response("x")
+        resp["usage"] = {"prompt_tokens": 3000, "completion_tokens": 500, "total_tokens": 3500}
+        return 200, resp
+
+    srv = Server(reply)
+    c = srv.client("groq", {"GROQ_API_KEY": SECRET}, sleep=sleep, clock=lambda: now[0])
+    c.complete([{"role": "user", "content": "a"}])
+    c.complete([{"role": "user", "content": "b"}])   # 3.5k used: room for a small call
+    slept.clear()
+    c.complete([{"role": "user", "content": "c"}])   # 7k used in the last minute: must wait
+    assert sum(slept) >= 50  # waited for the window to clear, not just the 2.4 s request gap

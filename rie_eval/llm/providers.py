@@ -41,11 +41,12 @@ class Provider:
     model_env: str | None
     rpm: float | None           # requests per minute we allow ourselves (free tiers); None = no pacing
     timeout: float              # seconds per request
+    tpm: int | None = None      # tokens per minute per model (the binding free-tier limit on Groq)
 
 
 PROVIDERS = {
     "groq": Provider("groq", "https://api.groq.com/openai/v1", None, "GROQ_API_KEY", True,
-                     "openai/gpt-oss-120b", "GROQ_MODEL", 25, 90),
+                     "openai/gpt-oss-120b", "GROQ_MODEL", 25, 90, tpm=8000),
     "gemini": Provider("gemini", "https://generativelanguage.googleapis.com/v1beta/openai/", None,
                        "GOOGLE_API_KEY", True, "gemini-2.5-flash", None, 8, 120),
     # Cloudflare quick tunnels return 524 after ~100 s, so give up just before.
