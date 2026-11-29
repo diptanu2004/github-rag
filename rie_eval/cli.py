@@ -5,15 +5,21 @@
     uv run python -m rie_eval graph render eval_artifacts/graphs/fastapi.json --view modules --collapse 2
     uv run python -m rie_eval graph render eval_artifacts/graphs/fastapi.json --view neighborhood --node APIRouter --format mermaid
     uv run python -m rie_eval sample eval_artifacts/graphs/fastapi.json -n 100 --seed 7 --render
+    uv run python -m rie_eval llm ping groq
+    uv run python -m rie_eval kaggle setup | up | status | down | log
+    uv run python -m rie_eval questions eval_artifacts/samples/fastapi-n100-s7.json \
+        --repo backend/data/repos/fastapi --generator groq --judge gemini [--dry-run] [--limit 5]
 """
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 
-from .paths import GRAPHS_DIR, RENDERS_DIR, SAMPLES_DIR
+from .paths import (GOLDEN_DIR, GRAPHS_DIR, KAGGLE_DIR, KAGGLE_ENDPOINT, LLM_CACHE, PROJECT_ROOT, RENDERS_DIR,
+                    SAMPLES_DIR)
 
 EXT = {"svg": ".svg", "mermaid": ".mmd"}
 
@@ -158,6 +164,224 @@ def cmd_sample(args):
     return 0
 
 
+def _load_env():
+    from dotenv import load_dotenv
+
+    load_dotenv(PROJECT_ROOT / ".env")
+    os.environ.setdefault("RIE_KAGGLE_ENDPOINT_FILE", str(KAGGLE_ENDPOINT))
+
+
+def cmd_llm_ping(args):
+    import time
+
+    from .llm import ChatClient, ConfigError, LLMError
+
+    _load_env()
+    try:
+        client = ChatClient(args.spec)
+        started = time.monotonic()
+        reply = client.complete([{"role": "user", "content": 'Reply with the JSON object {"ok": true} and nothing else.'}],
+                                json_mode=True, max_tokens=256)
+    except (ConfigError, LLMError) as e:
+        print(e, file=sys.stderr)
+        return 1
+    print(f"{client.label}: {time.monotonic() - started:.1f}s, finish={reply.finish}, usage={reply.usage}")
+    print(f"reply: {reply.text.strip()[:200]}")
+    return 0
+
+
+def _write_prompts(path, prompt_list):
+    parts = []
+    for item, msgs in prompt_list:
+        parts.append(f"## {item['id']}  {item['stratum']}  {item['label']}\n")
+        if msgs is None:
+            parts.append("(stale span: would be replaced)\n")
+        else:
+            parts.append("\n\n".join(f"### {m['role']}\n\n```\n{m['content']}\n```" for m in msgs) + "\n")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n".join(parts), encoding="utf-8")
+
+
+def cmd_questions(args):
+    from .graph import RepoGraph
+    from .llm import ConfigError, ReplyCache, get_client
+    from .questions import Checkout, GenConfig, QuestionRun, RunRefused, summarize
+    from .sample import Sample
+
+    _load_env()
+    sample_path = Path(args.sample)
+    sample = Sample.load(sample_path)
+    graph = RepoGraph.load(args.graph or GRAPHS_DIR / f"{sample.meta['graph']}.json")
+    try:
+        cfg = GenConfig(generator=args.generator, judge=args.judge, checker=args.checker,
+                        llm_checks=not args.no_llm_checks, limit=args.limit)
+        checkout = Checkout(args.repo)
+    except (ValueError, FileNotFoundError) as e:
+        print(e, file=sys.stderr)
+        return 2
+    out_dir = Path(args.out_dir) if args.out_dir else GOLDEN_DIR
+    stem = sample_path.stem + (f"-limit{args.limit}" if args.limit else "")
+
+    if args.dry_run:
+        run = QuestionRun(sample, graph, checkout, cfg, log=lambda *_: None)
+        try:
+            warnings = run.preflight()
+        except RunRefused as e:
+            print(f"refused: {e}", file=sys.stderr)
+            return 2
+        est, prompt_list = run.estimate()
+        out = out_dir / f"{stem}.prompts.md"
+        _write_prompts(out, prompt_list)
+        for w in warnings:
+            print(f"warning: {w}")
+        roles = {"generator": cfg.generator, "checker": cfg.checker, "judge": cfg.judge}
+        print(f"dry run: {len(prompt_list)} item(s), no LLM called. Rough cost before retries and replacements:")
+        for role, calls in est["calls"].items():
+            print(f"  {role:<9} {roles[role]:<28} {calls:>4} calls  ~{est['tokens'][role]:>8,} tokens")
+        print(f"prompts: {out}")
+        return 0
+
+    cache = ReplyCache(LLM_CACHE)
+    try:
+        gen = get_client(cfg.generator, cache)
+        checker = get_client(cfg.checker, cache) if cfg.llm_checks else None
+        judge = get_client(cfg.judge, cache) if cfg.llm_checks else None
+    except ConfigError as e:
+        print(e, file=sys.stderr)
+        return 2
+    embed = None
+    if not args.no_dedup:
+        from .questions.dedup import default_embedder
+
+        embed = default_embedder()
+    run = QuestionRun(sample, graph, checkout, cfg, gen, checker, judge, embed=embed)
+    try:
+        result = run.run()
+    except RunRefused as e:
+        print(f"refused: {e}", file=sys.stderr)
+        return 2
+    report = summarize(result, sample, cfg, {"generator": gen, "checker": checker, "judge": judge})
+    out_dir.mkdir(parents=True, exist_ok=True)
+    # An interrupted run never overwrites a finished golden set.
+    if report["status"] != "complete":
+        stem += ".partial"
+    golden_path = out_dir / f"{stem}.jsonl"
+    golden_path.write_text("".join(json.dumps(g, ensure_ascii=False) + "\n" for g in result.golden), encoding="utf-8")
+    (out_dir / f"{stem}.report.json").write_text(json.dumps(report, indent=1, ensure_ascii=False), encoding="utf-8")
+    sample.save(out_dir / f"{stem}.sample.json")
+    c = report["counts"]
+    print(f"{report['status']}: {c['accepted']}/{c['target']} accepted, {c['rejected']} rejected "
+          f"(accept rate {c['accept_rate']:.0%}) in {report['seconds']}s")
+    if report["rejections"]:
+        print("rejections: " + ", ".join(f"{k} {v}" for k, v in report["rejections"].items()))
+    for label, u in report["usage"].items():
+        print(f"  {label:<36} calls {u.get('calls', 0):>4}  cached {u.get('cached', 0):>4}  "
+              f"tokens in {u.get('prompt_tokens', 0):>8,} out {u.get('completion_tokens', 0):>7,}")
+    print(f"wrote {golden_path}")
+    if report["status"] != "complete":
+        print(f"stopped early: {report['error']}\nrerun the same command to continue; finished calls are cached")
+        return 1
+    return 0
+
+
+def cmd_kaggle(args):
+    from .llm.kaggle import control as kc
+    from .llm.providers import ConfigError, saved_endpoint
+
+    _load_env()
+    if args.action == "setup" and kc.ensure_vllm_key(PROJECT_ROOT / ".env"):
+        print("added KAGGLE_VLLM_KEY to .env (the vLLM API key; not printed)")
+        _load_env()
+    try:
+        user = kc.whoami()
+    except ConfigError as e:
+        print(e, file=sys.stderr)
+        return 2
+    kernel = f"{user}/{kc.KERNEL_SLUG}"
+    key = os.environ.get("KAGGLE_VLLM_KEY", "").strip()
+    server = kc.ServerConfig(model=args.model, kaggle_model=args.kaggle_model or None,
+                             vllm_version=args.vllm_version, idle_minutes=args.idle_minutes, max_hours=args.max_hours)
+
+    try:
+        if args.action == "setup":
+            print(f"Kaggle user: {user}")
+            if not key:
+                print("KAGGLE_VLLM_KEY is empty in .env", file=sys.stderr)
+                return 2
+            changed = kc.ensure_secrets(user, key, KAGGLE_DIR / "secrets")
+            print(f"private dataset {user}/{kc.SECRETS_SLUG} " + ("uploaded" if changed else "is up to date"))
+            kc.ensure_build(user, server, KAGGLE_DIR / "build")
+            print(f"build cache {user}/{server.build_kernel_slug} is ready")
+            print("setup done; start the server with `rie_eval kaggle up`")
+            return 0
+
+        if args.action == "up":
+            if not key:
+                print("KAGGLE_VLLM_KEY is not set; run `rie_eval kaggle setup` first", file=sys.stderr)
+                return 2
+            kc.ensure_secrets(user, key, KAGGLE_DIR / "secrets")
+            kc.ensure_build(user, server, KAGGLE_DIR / "build")
+            session = kc.new_session()
+            kc.build_kernel(KAGGLE_DIR / "kernel", user, server, session)
+            print(f"session {session}: {server.model} ({server.kaggle_model}) on vLLM {server.vllm_version}, "
+                  f"GPU T4 x2")
+            kc.push(KAGGLE_DIR / "kernel")
+            print(f"pushed {kernel}  (watch: https://www.kaggle.com/code/{kernel})")
+            info = kc.wait_endpoint(user, session)
+            kc.save_endpoint(info, KAGGLE_ENDPOINT)
+            print(f"ready after {info.get('ready_after_s', '?')}s: {info['url']}  model {info['model']}")
+            print(f"saved to {KAGGLE_ENDPOINT}; `--generator kaggle` now uses it. It stops after "
+                  f"{server.idle_minutes} min idle or {server.max_hours} h; `rie_eval kaggle down` stops it now.")
+            if not info.get("stop_endpoint", True):
+                print("note: vLLM started without the stop endpoint, so `down` won't work this session")
+            return 0
+    except kc.KaggleError as e:
+        print(e, file=sys.stderr)
+        return 1
+
+    if args.action == "attach":
+        session = kc.pushed_session(KAGGLE_DIR / "kernel")
+        if not session:
+            print("no pushed session found; use `rie_eval kaggle up`", file=sys.stderr)
+            return 2
+        print(f"attaching to session {session} (no new push)")
+        try:
+            info = kc.wait_endpoint(user, session)
+        except kc.KaggleError as e:
+            print(e, file=sys.stderr)
+            return 1
+        kc.save_endpoint(info, KAGGLE_ENDPOINT)
+        print(f"ready after {info.get('ready_after_s', '?')}s: {info['url']}  model {info['model']}")
+        return 0
+
+    if args.action == "status":
+        for slug in (kc.KERNEL_SLUG, server.build_kernel_slug):
+            status, message = kc.kernel_status(user, slug)
+            print(f"{user}/{slug}: {status}" + (f" ({message})" if message else ""))
+        print(f"{user}/{kc.SECRETS_SLUG}: {kc.dataset_status(user, kc.SECRETS_SLUG) or 'missing'}")
+        ep = saved_endpoint(str(KAGGLE_ENDPOINT))
+        if ep:
+            print(f"saved endpoint: {ep.get('url')}  model {ep.get('model')}  session {ep.get('session')}")
+        return 0
+
+    if args.action == "down":
+        ep = saved_endpoint(str(KAGGLE_ENDPOINT))
+        if not ep.get("url"):
+            print("no saved endpoint to stop", file=sys.stderr)
+            return 2
+        ok, detail = kc.request_stop(ep, key)
+        print(f"session {ep.get('session')}: {detail}")
+        return 0 if ok else 1
+
+    if args.action == "log":
+        slug = server.build_kernel_slug if args.build else kc.KERNEL_SLUG
+        r = kc.kaggle("kernels", "logs", f"{user}/{slug}", check=False)
+        lines = kc.log_lines(r.stdout + r.stderr)
+        print("\n".join(lines[-args.tail:]))
+        return 0 if r.returncode == 0 else 1
+    return 2
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(prog="rie_eval")
     sub = p.add_subparsers(dest="area", required=True)
@@ -205,6 +429,36 @@ def main(argv=None):
     sm.add_argument("--max-nodes", type=int, default=80, help="--render: module cap")
     sm.add_argument("--out", help=f"output JSON (default: {SAMPLES_DIR}/<name>-n<N>-s<seed>.json)")
     sm.set_defaults(func=cmd_sample)
+
+    llm = sub.add_parser("llm", help="LLM providers").add_subparsers(dest="cmd", required=True)
+    pg = llm.add_parser("ping", help="send one tiny request to check a provider works")
+    pg.add_argument("spec", help="groq | gemini | kaggle, optionally :model")
+    pg.set_defaults(func=cmd_llm_ping)
+
+    kg = sub.add_parser("kaggle", help="vLLM server on a Kaggle GPU T4 x2 session")
+    kg.add_argument("action", choices=["setup", "up", "attach", "status", "down", "log"])
+    kg.add_argument("--model", default="Qwen/Qwen2.5-32B-Instruct-AWQ", help="Hugging Face model (served name)")
+    kg.add_argument("--kaggle-model", help="attach this Kaggle Models path instead of downloading")
+    kg.add_argument("--vllm-version", default="0.7.3")
+    kg.add_argument("--idle-minutes", type=int, default=30, help="stop after this long without requests")
+    kg.add_argument("--max-hours", type=float, default=8.0, help="stop after this long regardless")
+    kg.add_argument("--tail", type=int, default=80, help="log: lines to show")
+    kg.add_argument("--build", action="store_true", help="log: show the build notebook's log")
+    kg.set_defaults(func=cmd_kaggle)
+
+    q = sub.add_parser("questions", help="generate the golden question set from a sample")
+    q.add_argument("sample", help="sample manifest from `sample`")
+    q.add_argument("--repo", required=True, help="the repo checkout the graph was built from")
+    q.add_argument("--graph", help="graph JSON (default: eval_artifacts/graphs/<name>.json)")
+    q.add_argument("--generator", default="groq", help="provider[:model] writing questions (default groq)")
+    q.add_argument("--judge", default="gemini", help="provider[:model] grading answers (default gemini)")
+    q.add_argument("--checker", help="provider[:model] answering from the excerpts (default: the judge's)")
+    q.add_argument("--no-llm-checks", action="store_true", help="deterministic checks only")
+    q.add_argument("--no-dedup", action="store_true", help="skip the near-duplicate check (no embedding model)")
+    q.add_argument("--limit", type=int, help="only the first N items (smoke runs)")
+    q.add_argument("--dry-run", action="store_true", help="write the prompts and a token estimate; call no LLM")
+    q.add_argument("--out-dir", help=f"output folder (default: {GOLDEN_DIR})")
+    q.set_defaults(func=cmd_questions)
 
     args = p.parse_args(argv)
     return args.func(args)
