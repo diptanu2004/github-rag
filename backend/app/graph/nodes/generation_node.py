@@ -8,9 +8,18 @@ from ...services.context_service import (
 )
 from ...services.llm_factory import get_llm
 
-# Observed real answers peak around 1330 tokens; without a cap the small
-# quantised Colab model can ramble past any client timeout.
-llm = get_llm(colab_max_tokens=1536)
+# Built on first use, not at import: importing the graph shouldn't need provider
+# credentials, and an evaluation run passes its own model (generation_node(state, llm=...)).
+_llm = None
+
+
+def _default_llm():
+    global _llm
+    if _llm is None:
+        # Observed real answers peak around 1330 tokens; without a cap the small
+        # quantised Colab model can ramble past any client timeout.
+        _llm = get_llm(colab_max_tokens=1536)
+    return _llm
 
 # Phrases providers use when a prompt is too long:
 #   vLLM / OpenAI: "This model's maximum context length is ...", code context_length_exceeded
@@ -41,7 +50,9 @@ def _is_context_length_error(err):
     msg = str(err).lower()
     return any(marker in msg for marker in _CONTEXT_LENGTH_MARKERS)
 
-def generation_node(state):
+def generation_node(state, llm=None):
+    """`llm` (anything with .invoke(prompt) -> object with .content) overrides the
+    configured provider; the graph calls this with the state only."""
     print("\n--- ENTERING generation_node ---")
     import time
     start_time = time.perf_counter()
@@ -124,7 +135,10 @@ Answer:
         })
         prompt_text = final_prompt.to_string()
         print(f"Calling LLM in generation_node (~{estimate_tokens(prompt_text)} prompt tokens)...")
-        return llm.invoke(prompt_text), estimate_tokens(prompt_text)
+        # Built here, inside the caller's try, so a provider misconfiguration
+        # becomes the usual "could not generate" answer rather than a raw 500.
+        model = llm if llm is not None else _default_llm()
+        return model.invoke(prompt_text), estimate_tokens(prompt_text)
 
     def failed(error, degraded):
         print(f"❌ generation failed: {type(error).__name__}: {error}")

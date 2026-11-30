@@ -1,0 +1,4 @@
+Source: https://github.com/Jeffallan/claude-skills/tree/0050774fb7643dc364d310a39376ccedb70e52c0/skills/security-reviewer
+License: MIT. Installed 2026-11-23 by copying the reviewed files at that commit (not via `npx skills add`).
+Local change: removed the "pip install pyupio-safety" lines from references/sast-tools.md;
+that package does not exist on PyPI (typosquat risk). `safety` is the real package and is still listed.
