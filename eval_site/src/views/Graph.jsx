@@ -122,7 +122,8 @@ function DefRow({ d, data }) {
         return (
           <button key={qid} onClick={() => go(`questions/${qid}`)}
             className="mt-1 flex w-full items-start gap-2 rounded-md px-1.5 py-1 text-left text-xs hover:bg-slate-50 dark:hover:bg-slate-800">
-            {q.full?.answer_ok ? <Badge color="green">OK</Badge> : <Badge color="red">wrong</Badge>}
+            {q.full?.answer_ok == null ? <Badge>not judged</Badge>
+              : q.full.answer_ok ? <Badge color="green">OK</Badge> : <Badge color="red">wrong</Badge>}
             <span className="line-clamp-2">{q.question}</span>
           </button>
         )
@@ -175,7 +176,7 @@ export default function Graph({ data }) {
 
   return (
     <Section title="The repo graph and what was sampled"
-      subtitle={`Built by an AST walk of ${data.meta.repo}: ${data.meta.graph?.nodes ? Object.values(data.meta.graph.nodes).reduce((a, b) => a + b, 0) : '?'} nodes, ${Math.round((data.meta.graph?.call_resolution_rate ?? 0) * 100)}% of in-repo calls resolved. Questions were sampled across folders and kinds${cov ? `; every stratum got at least one (${cov.strata.covered}/${cov.strata.eligible}), touching ${cov.files.touched} of ${cov.files.eligible} files` : ''}.`}
+      subtitle={`Built by an AST walk of ${data.meta.repo}: ${data.meta.graph?.nodes ? Object.values(data.meta.graph.nodes).reduce((a, b) => a + b, 0) : '?'} nodes, ${Math.round((data.meta.graph?.call_resolution_rate ?? 0) * 100)}% of in-repo calls resolved. Questions were sampled across folders and kinds${cov ? `; ${cov.strata.covered === cov.strata.eligible ? 'every' : `${cov.strata.covered} of ${cov.strata.eligible}`} stratum got at least one question (${cov.strata.covered}/${cov.strata.eligible}), touching ${cov.files.touched} of ${cov.files.eligible} files` : ''}.`}
       right={<div className="flex gap-1 rounded-lg border border-slate-200 p-1 dark:border-slate-800">{tab('modules', 'Modules')}{tab('defs', 'Definitions')}</div>}>
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_22rem]">
         <div className="card relative h-[34rem] overflow-hidden lg:h-[40rem]">

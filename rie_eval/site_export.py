@@ -26,7 +26,10 @@ from .graph.model import CODE_KINDS
 MAX_CODE_LINES = 220
 
 
-HOME_PATH = re.compile(r"(?i)\b[a-z]:[\\/]+(?:users|documents and settings)[\\/]+[^\\/\s`'\"]+")
+# Windows homes (any case), or macOS /Users/<name>/ and Linux /home/<name>/ followed by
+# more path. Case-sensitive on POSIX so web routes like "/users/me" in code aren't hit.
+HOME_PATH = re.compile(r"\b[A-Za-z]:[\\/]+(?i:users|documents and settings)[\\/]+[^\\/\s`'\"]+"
+                       r"|(?<![\w.])/(?:home|Users)/[^/\s`'\"]+(?=/)")
 
 
 def redact_paths(text, roots=()):
@@ -39,7 +42,7 @@ def redact_paths(text, roots=()):
     for root in roots:
         parts = [re.escape(p) for p in re.split(r"[\\/]+", str(root).rstrip("\\/")) if p]
         if parts:
-            text = re.sub(r"(?i)" + r"[\\/]+".join(parts) + r"[\\/]+", "", text)
+            text = re.sub(r"(?i)[\\/]*" + r"[\\/]+".join(parts) + r"[\\/]+", "", text)
     return HOME_PATH.sub("~", text)
 
 

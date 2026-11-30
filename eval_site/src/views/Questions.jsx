@@ -63,7 +63,8 @@ function Detail({ q }) {
         <h2 className="mt-3 text-lg font-semibold leading-snug">{q.question}</h2>
         {full && (
           <p className="muted mt-1 text-xs tabular">
-            completeness {pct(full.completeness)} · correct {full.correct ? 'yes' : 'no'} · faithfulness {pct(full.faithfulness)} ·
+            completeness {pct(full.completeness)} · correct {full.correct == null ? 'not judged' : full.correct ? 'yes' : 'no'} ·
+            faithfulness {pct(full.faithfulness)} ·
             first gold hit at rank {r?.rank ?? 'none in top 20'}
           </p>
         )}

@@ -56,7 +56,6 @@ def generation_node(state, llm=None):
     print("\n--- ENTERING generation_node ---")
     import time
     start_time = time.perf_counter()
-    llm = llm if llm is not None else _default_llm()
     query = state["query"]
     docs = state["retrieved_chunks"]
     history = state.get("chat_history", [])
@@ -136,7 +135,10 @@ Answer:
         })
         prompt_text = final_prompt.to_string()
         print(f"Calling LLM in generation_node (~{estimate_tokens(prompt_text)} prompt tokens)...")
-        return llm.invoke(prompt_text), estimate_tokens(prompt_text)
+        # Built here, inside the caller's try, so a provider misconfiguration
+        # becomes the usual "could not generate" answer rather than a raw 500.
+        model = llm if llm is not None else _default_llm()
+        return model.invoke(prompt_text), estimate_tokens(prompt_text)
 
     def failed(error, degraded):
         print(f"❌ generation failed: {type(error).__name__}: {error}")

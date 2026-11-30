@@ -43,7 +43,7 @@ class ClientLLM:
 def context_of(prompt_text):
     """The context section of generation_node's prompt."""
     start = prompt_text.find(CONTEXT_START)
-    end = prompt_text.find(CONTEXT_END, start + 1)
+    end = prompt_text.rfind(CONTEXT_END)  # last: a retrieved chunk may contain the same text
     if start < 0 or end < 0:
         return ""
     return prompt_text[start + len(CONTEXT_START):end].strip()
@@ -69,6 +69,11 @@ class BackendAnswerer:
         if llm.fatal is not None:
             raise llm.fatal
         telemetry = out.get("telemetry", {})
+        # generation_node may have halved the context after a context-length
+        # error; score against the chunks the model was actually sent.
+        sent = telemetry.get("context_chunks")
+        if isinstance(sent, int) and 0 <= sent < len(context):
+            context = context[:sent]
         return {
             "candidates": candidates, "context": context, "info": info,
             "answer": out.get("answer", ""),

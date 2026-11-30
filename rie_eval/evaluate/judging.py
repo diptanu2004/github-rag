@@ -111,9 +111,10 @@ def cited_files(answer, known_paths):
     (the backend's prompt shows absolute paths, so answers may cite those)."""
     found = set()
     for raw in CITED_FILE.findall(answer):
-        cited = raw.replace("\\", "/").lstrip("./")
+        cited = re.sub(r"^(?:\.{1,2}/)+", "", raw.replace("\\", "/"))
         for p in known_paths:
-            if p and (cited.endswith(p) or p.endswith("/" + cited) or p == cited):
+            # Whole path segments only: `fastapi/domain.py` must not match `main.py`.
+            if p and (cited == p or cited.endswith("/" + p) or p.endswith("/" + cited)):
                 found.add(p)
                 break
         else:
