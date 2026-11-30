@@ -8,9 +8,18 @@ from ...services.context_service import (
 )
 from ...services.llm_factory import get_llm
 
-# Observed real answers peak around 1330 tokens; without a cap the small
-# quantised Colab model can ramble past any client timeout.
-llm = get_llm(colab_max_tokens=1536)
+# Built on first use, not at import: importing the graph shouldn't need provider
+# credentials, and an evaluation run passes its own model (generation_node(state, llm=...)).
+_llm = None
+
+
+def _default_llm():
+    global _llm
+    if _llm is None:
+        # Observed real answers peak around 1330 tokens; without a cap the small
+        # quantised Colab model can ramble past any client timeout.
+        _llm = get_llm(colab_max_tokens=1536)
+    return _llm
 
 # Phrases providers use when a prompt is too long:
 #   vLLM / OpenAI: "This model's maximum context length is ...", code context_length_exceeded
@@ -41,10 +50,13 @@ def _is_context_length_error(err):
     msg = str(err).lower()
     return any(marker in msg for marker in _CONTEXT_LENGTH_MARKERS)
 
-def generation_node(state):
+def generation_node(state, llm=None):
+    """`llm` (anything with .invoke(prompt) -> object with .content) overrides the
+    configured provider; the graph calls this with the state only."""
     print("\n--- ENTERING generation_node ---")
     import time
     start_time = time.perf_counter()
+    llm = llm if llm is not None else _default_llm()
     query = state["query"]
     docs = state["retrieved_chunks"]
     history = state.get("chat_history", [])

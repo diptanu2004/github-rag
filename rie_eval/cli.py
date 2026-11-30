@@ -7,6 +7,8 @@
     uv run python -m rie_eval sample eval_artifacts/graphs/fastapi.json -n 100 --seed 7 --render
     uv run python -m rie_eval llm ping groq
     uv run python -m rie_eval kaggle setup | up | status | down | log
+    uv run python -m rie_eval eval retrieval eval_artifacts/golden/fastapi-n100-s7.jsonl
+    uv run python -m rie_eval eval full eval_artifacts/golden/fastapi-n100-s7.jsonl --answerer kaggle --judge groq
     uv run python -m rie_eval questions eval_artifacts/samples/fastapi-n100-s7.json \
         --repo backend/data/repos/fastapi --generator groq --judge gemini [--dry-run] [--limit 5]
 """
@@ -19,7 +21,7 @@ import sys
 from pathlib import Path
 
 from .paths import (GOLDEN_DIR, GRAPHS_DIR, KAGGLE_DIR, KAGGLE_ENDPOINT, LLM_CACHE, PROJECT_ROOT, RENDERS_DIR,
-                    SAMPLES_DIR)
+                    RUNS_DIR, SAMPLES_DIR)
 
 EXT = {"svg": ".svg", "mermaid": ".mmd"}
 
@@ -382,6 +384,160 @@ def cmd_kaggle(args):
     return 2
 
 
+def _eval_setup(args):
+    """Golden set, backend repo, and the safety checks shared by the eval stages.
+    -> (items, repo, commit, repo_id, entry, index_check); raises EvalRefused/BackendError."""
+    from .evaluate import backend, retrieval_mode as rm
+    from .graph import RepoGraph
+    from .questions.source import Checkout
+
+    items = rm.load_golden(Path(args.golden))
+    repo, commit = items[0]["repo"], items[0]["commit"]
+    repo_id = args.repo_id
+    if not repo_id:
+        graph_file = GRAPHS_DIR / f"{repo}.json"
+        subdir = RepoGraph.load(graph_file).meta.get("subdir", "") if graph_file.exists() else ""
+        repo_id = backend.find_repo_id(repo, subdir)
+    entry = backend.repo_entry(repo_id)
+    head, _ = Checkout(entry["local_path"]).head()
+    if head != commit and not args.allow_commit_mismatch:
+        raise rm.EvalRefused(f"the indexed checkout is at {str(head)[:12]} but the golden set is pinned to "
+                             f"{commit[:12]}; reindex at that commit or pass --allow-commit-mismatch")
+    print(f"golden: {len(items)} questions, {repo} @ {commit[:12]}; backend repo {repo_id}")
+    checked, matched, bad = backend.index_freshness(repo_id, entry["local_path"])
+    print(f"index spot check: {matched}/{checked} chunks match the checkout" + (f" (e.g. {bad[:3]})" if bad else ""))
+    if checked and matched / checked < 0.95 and not args.allow_stale_index:
+        raise rm.EvalRefused("the index doesn't match the checkout; reindex, or pass --allow-stale-index")
+    return items, repo, commit, repo_id, entry, {"checked": checked, "matched": matched, "examples": bad}
+
+
+def _write_run(out, rows, report, markdown):
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "results.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+    (out / "report.json").write_text(json.dumps(report, indent=1), encoding="utf-8")
+    (out / "report.md").write_text(markdown, encoding="utf-8")
+
+
+def _now():
+    import datetime
+
+    return datetime.datetime.now().isoformat(timespec="seconds")
+
+
+def cmd_eval_retrieval(args):
+    from .evaluate import backend, retrieval_mode as rm
+
+    _load_env()
+    golden_path = Path(args.golden)
+    try:
+        items, repo, commit, repo_id, entry, index_check = _eval_setup(args)
+        print("loading the backend retriever (embedding model)...")
+        retriever = backend.BackendRetriever(repo_id, rewrite=args.rewrite)
+    except (rm.EvalRefused, backend.BackendError) as e:
+        print(f"refused: {e}", file=sys.stderr)
+        return 2
+
+    rows, seconds = rm.run(items, retriever)
+    meta = {"stage": "retrieval", "golden": str(golden_path), "repo": repo, "commit": commit, "repo_id": repo_id,
+            "rewrite": args.rewrite, "index_check": index_check, "seconds": seconds,
+            "router": "skipped (query_type=mixed)", "created_at": _now()}
+    report = rm.build_report(rows, meta)
+    label = args.label or (golden_path.stem + "-retrieval" + ("-rewrite" if args.rewrite else ""))
+    out = Path(args.out_dir) if args.out_dir else RUNS_DIR / label
+    _write_run(out, rows, report, rm.render_markdown(report))
+
+    o = report["overall"]
+    print(f"done in {seconds}s")
+    for m in ("hit@1", "hit@5", "hit@20", "rr", "full@5", "ctx_hit", "ctx_full", "fact_coverage"):
+        if m in o:
+            ci = o[m].get("ci")
+            print(f"  {('MRR@20' if m == 'rr' else m):<14} {o[m]['mean']:.3f}"
+                  + (f"  95% CI {ci[0]:.2f}-{ci[1]:.2f}" if ci else "") + f"   weighted {o[m]['weighted']:.3f}")
+    print(f"misses (no gold span in top 20): {len(report['misses'])}")
+    print(f"wrote {out / 'report.md'}")
+    return 0
+
+
+def cmd_eval_full(args):
+    from .evaluate import backend, full_mode as fm, retrieval_mode as rm
+    from .evaluate.answering import BackendAnswerer
+    from .llm import ConfigError, ReplyCache, get_client
+    from .questions.pipeline import spread
+    from .questions.source import Checkout
+
+    _load_env()
+    golden_path = Path(args.golden)
+    try:
+        items, repo, commit, repo_id, entry, index_check = _eval_setup(args)
+        items = spread(items, args.limit)
+        print("loading the backend retriever (embedding model)...")
+        retriever = backend.BackendRetriever(repo_id)
+    except (rm.EvalRefused, backend.BackendError) as e:
+        print(f"refused: {e}", file=sys.stderr)
+        return 2
+
+    if args.dry_run:
+        ctx = []
+        for it in items:
+            _, _, info = retriever.retrieve(it["question"])
+            ctx.append(info.get("context_tokens") or 0)
+        # context_tokens are the backend's estimate (chars / 3); real tokens run ~25% fewer.
+        per_answer = [c * 0.75 + 700 for c in ctx]
+        per_judge = [c * 0.75 + 2200 for c in ctx]
+        print(f"dry run: {len(items)} questions, no LLM called. Median context ~{int(statistics_median(ctx) * 0.75)} tokens.")
+        print(f"  answerer {args.answerer:<28} {len(items)} calls  ~{int(sum(per_answer)):>8,} tokens in")
+        print(f"  judge    {args.judge:<28} {len(items)} calls  ~{int(sum(per_judge)):>8,} tokens in")
+        return 0
+
+    cache = ReplyCache(LLM_CACHE)
+    try:
+        answer_client = get_client(args.answerer, cache)
+        judge_client = get_client(args.judge, cache) if args.phase == "all" else None
+    except ConfigError as e:
+        print(e, file=sys.stderr)
+        return 2
+    if judge_client is not None and judge_client.spec == answer_client.spec:
+        print(f"warning: judge and answerer are the same model ({args.judge}); it may grade its own answers kindly")
+    answerer = BackendAnswerer(retriever, answer_client, max_tokens=args.answer_max_tokens)
+    checkout = Checkout(entry["local_path"])
+    rows, status, error, seconds = fm.run(items, answerer, judge_client, checkout, phase=args.phase,
+                                         judge_max_tokens=args.judge_max_tokens)
+    meta = {"stage": "full", "phase": args.phase, "status": status, "error": error, "golden": str(golden_path),
+            "repo": repo, "commit": commit, "repo_id": repo_id, "index_check": index_check,
+            "answerer": answer_client.label, "judge": judge_client.label if judge_client else None,
+            "seconds": seconds, "router": "skipped (query_type=mixed)", "created_at": _now(),
+            "usage": {c.label: dict(c.stats) for c in {id(c): c for c in (answer_client, judge_client) if c}.values()}}
+    report = fm.build_report(rows, meta)
+    label = args.label or (golden_path.stem + "-full" + (f"-limit{args.limit}" if args.limit else ""))
+    if status != "complete" or args.phase != "all":
+        label += ".partial" if status != "complete" else ".answers"
+    out = Path(args.out_dir) if args.out_dir else RUNS_DIR / label
+    _write_run(out, rows, report, fm.render_markdown(report))
+
+    print(f"{status}: {len(rows)}/{len(items)} answered, {report['judged']} judged in {seconds}s")
+    o = report["overall"]
+    for m in ("answer_ok", "completeness", "correct", "faithfulness", "relevance", "refusal", "ctx_full"):
+        if m in o:
+            ci = o[m].get("ci")
+            print(f"  {m:<14} {o[m]['mean']:.3f}" + (f"  95% CI {ci[0]:.2f}-{ci[1]:.2f}" if ci else ""))
+    if report["judged"]:
+        print(f"  attribution: {report['attribution']}")
+    for label_, u in meta["usage"].items():
+        print(f"  {label_:<36} calls {u.get('calls', 0):>4}  cached {u.get('cached', 0):>4}  "
+              f"tokens in {u.get('prompt_tokens', 0):>8,} out {u.get('completion_tokens', 0):>7,}")
+    print(f"wrote {out / 'report.md'}")
+    if status != "complete":
+        print(f"stopped early: {error}\nrerun the same command to continue; finished calls are cached")
+        return 1
+    return 0
+
+
+def statistics_median(values):
+    import statistics
+
+    return statistics.median(values) if values else 0
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(prog="rie_eval")
     sub = p.add_subparsers(dest="area", required=True)
@@ -445,6 +601,35 @@ def main(argv=None):
     kg.add_argument("--tail", type=int, default=80, help="log: lines to show")
     kg.add_argument("--build", action="store_true", help="log: show the build notebook's log")
     kg.set_defaults(func=cmd_kaggle)
+
+    ev = sub.add_parser("eval", help="evaluate the pipeline against a golden set").add_subparsers(
+        dest="stage", required=True)
+    er = ev.add_parser("retrieval", help="retrieval only: hit@k, MRR, full-evidence recall, context coverage")
+    er.add_argument("golden", help="golden .jsonl from `questions`")
+    er.add_argument("--repo-id", help="backend repo id (default: the registered repo matching the golden set)")
+    er.add_argument("--rewrite", action="store_true", help="run the backend's query rewrite first (uses its LLM)")
+    er.add_argument("--label", help="run folder name (default: <golden>-retrieval)")
+    er.add_argument("--out-dir", help=f"output folder (default: {RUNS_DIR}/<label>)")
+    er.add_argument("--allow-commit-mismatch", action="store_true")
+    er.add_argument("--allow-stale-index", action="store_true")
+    er.set_defaults(func=cmd_eval_retrieval)
+
+    ef = ev.add_parser("full", help="full pipeline: backend retrieval + generation, then an LLM judge")
+    ef.add_argument("golden", help="golden .jsonl from `questions`")
+    ef.add_argument("--answerer", default="kaggle", help="provider[:model] answering through the backend (default kaggle)")
+    ef.add_argument("--judge", default="groq", help="provider[:model] grading the answers (default groq)")
+    ef.add_argument("--phase", choices=["answer", "all"], default="all",
+                    help="answer: answers only (free the GPU early); all: answer (cached) + judge")
+    ef.add_argument("--limit", type=int, help="only N questions, spread across strata")
+    ef.add_argument("--dry-run", action="store_true", help="retrieve only and estimate tokens; call no LLM")
+    ef.add_argument("--answer-max-tokens", type=int, default=1536)
+    ef.add_argument("--judge-max-tokens", type=int, default=2048)
+    ef.add_argument("--repo-id")
+    ef.add_argument("--label")
+    ef.add_argument("--out-dir")
+    ef.add_argument("--allow-commit-mismatch", action="store_true")
+    ef.add_argument("--allow-stale-index", action="store_true")
+    ef.set_defaults(func=cmd_eval_full)
 
     q = sub.add_parser("questions", help="generate the golden question set from a sample")
     q.add_argument("sample", help="sample manifest from `sample`")
