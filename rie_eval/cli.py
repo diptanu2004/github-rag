@@ -21,7 +21,7 @@ import sys
 from pathlib import Path
 
 from .paths import (GOLDEN_DIR, GRAPHS_DIR, KAGGLE_DIR, KAGGLE_ENDPOINT, LLM_CACHE, PROJECT_ROOT, RENDERS_DIR,
-                    RUNS_DIR, SAMPLES_DIR)
+                    RUNS_DIR, SAMPLES_DIR, SITE_DATA_DIR)
 
 EXT = {"svg": ".svg", "mermaid": ".mmd"}
 
@@ -538,6 +538,43 @@ def statistics_median(values):
     return statistics.median(values) if values else 0
 
 
+def cmd_export(args):
+    from .evaluate import backend
+    from .graph import RepoGraph
+    from .questions.source import Checkout
+    from .site_export import export
+
+    golden = Path(args.golden)
+    stem = golden.stem
+    retrieval_dir = Path(args.retrieval) if args.retrieval else RUNS_DIR / f"{stem}-retrieval"
+    full_dir = Path(args.full) if args.full else RUNS_DIR / f"{stem}-full"
+    for d in (retrieval_dir, full_dir):
+        if not (d / "results.jsonl").exists():
+            print(f"missing run: {d} (run `rie_eval eval retrieval|full` first)", file=sys.stderr)
+            return 2
+    first = json.loads(golden.read_text(encoding="utf-8").splitlines()[0])
+    graph = RepoGraph.load(args.graph or GRAPHS_DIR / f"{first['repo']}.json")
+    try:
+        repo_id = args.repo_id or backend.find_repo_id(first["repo"], graph.meta.get("subdir", ""))
+        checkout = Checkout(args.repo or backend.repo_entry(repo_id)["local_path"])
+    except backend.BackendError as e:
+        print(e, file=sys.stderr)
+        return 2
+    head, _ = checkout.head()
+    if head and head != first["commit"]:
+        print(f"refused: checkout is at {head[:12]}, the golden set at {first['commit'][:12]}", file=sys.stderr)
+        return 2
+    sample_path = golden.with_suffix(".sample.json")
+    sample = json.loads(sample_path.read_text(encoding="utf-8")) if sample_path.exists() else None
+    out = Path(args.out) if args.out else SITE_DATA_DIR
+    sizes = export(golden, retrieval_dir, full_dir, graph, checkout.lines, out, sample=sample,
+                   redact_roots=[checkout.root])
+    for name, size in sizes.items():
+        print(f"  {name + '.json':<16} {size / 1024:8.1f} KB")
+    print(f"wrote {out}")
+    return 0
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(prog="rie_eval")
     sub = p.add_subparsers(dest="area", required=True)
@@ -630,6 +667,16 @@ def main(argv=None):
     ef.add_argument("--allow-commit-mismatch", action="store_true")
     ef.add_argument("--allow-stale-index", action="store_true")
     ef.set_defaults(func=cmd_eval_full)
+
+    ex = sub.add_parser("export", help="export one evaluation as the showcase site's data bundle")
+    ex.add_argument("golden", help="golden .jsonl")
+    ex.add_argument("--retrieval", help="retrieval run folder (default: eval_artifacts/runs/<golden>-retrieval)")
+    ex.add_argument("--full", help="full-pipeline run folder (default: eval_artifacts/runs/<golden>-full)")
+    ex.add_argument("--graph", help="graph JSON (default: eval_artifacts/graphs/<repo>.json)")
+    ex.add_argument("--repo", help="repo checkout for the gold code (default: from the backend registry)")
+    ex.add_argument("--repo-id")
+    ex.add_argument("--out", help=f"output folder (default: {SITE_DATA_DIR})")
+    ex.set_defaults(func=cmd_export)
 
     q = sub.add_parser("questions", help="generate the golden question set from a sample")
     q.add_argument("sample", help="sample manifest from `sample`")

@@ -1,0 +1,25 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    @apply bg-slate-50 text-slate-800 antialiased dark:bg-slate-950 dark:text-slate-200;
+  }
+}
+
+@layer components {
+  .card { @apply rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900; }
+  .muted { @apply text-slate-500 dark:text-slate-400; }
+  .tabular { font-variant-numeric: tabular-nums; }
+  .prose-answer h1, .prose-answer h2, .prose-answer h3 { @apply mt-3 mb-1 font-semibold; }
+  .prose-answer h2 { @apply text-base; }
+  .prose-answer h3 { @apply text-sm; }
+  .prose-answer p { @apply my-2; }
+  .prose-answer ul { @apply my-2 list-disc pl-5; }
+  .prose-answer ol { @apply my-2 list-decimal pl-5; }
+  .prose-answer code { @apply rounded bg-slate-100 px-1 font-mono text-[0.85em] dark:bg-slate-800; }
+  .prose-answer pre { @apply my-2 overflow-x-auto rounded-lg bg-slate-100 p-3 text-xs dark:bg-slate-800; }
+  .prose-answer pre code { @apply bg-transparent p-0; }
+}
