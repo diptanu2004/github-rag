@@ -228,15 +228,20 @@ Tests:
 
 ## Known limits
 
-- **Re-export items have the lowest yield.** In the first live fastapi run, 0 of
-  4 were accepted. Calls and inheritance items work well (both excerpts were
-  needed: answer B got 1 of 2 facts).
+- **Two-hop items are accepted less often.** In the full fastapi run, single-hop
+  items were accepted far more often than two-hop ones. Re-exports yield worst,
+  and their key facts tend to include trivia ("made importable from …").
+- **Key facts can be broader than the question.** Some answers covered what was
+  asked but missed a neighbouring branch the generator listed as a key fact, which
+  counts against completeness. Trimming key facts to the question's scope is a
+  planned improvement.
 - **Free tiers run out quickly.** A full N=100 run is roughly 100 generator calls
-  plus about 220 checker and judge calls. The Gemini free key ran out after about
-  22 calls on 2026-11-28. Use `--dry-run` to see the estimate, and Kaggle or a
-  paid key for full runs.
+  plus about 220 checker and judge calls. A free Gemini key ran out after about 22
+  calls, and Groq allows 200k tokens a day per account. Use `--dry-run` to see the
+  estimate. The Kaggle server (`KAGGLE.md`) has no token limit, only GPU time.
 - **The judge is an LLM.** Its verdicts should be calibrated against
   hand-labelled answers before its scores are trusted.
-- **The Kaggle setup in `KAGGLE.md` hasn't been run end to end yet.**
+- **The generator and the answerer were the same model family** in the first
+  full run (Qwen2.5-32B), which may favour the answerer.
 - **Doc spans are matched by file only** until the indexer stores line numbers
   for doc chunks (planned backend change).
