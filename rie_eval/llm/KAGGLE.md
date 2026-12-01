@@ -80,15 +80,20 @@ flowchart LR
 | `kaggle log [--build] [--tail N]` | Shows the notebook's log |
 | `llm ping kaggle` | Checks the endpoint answers |
 
-## Measured (2026-11-29, Qwen2.5-32B-Instruct-AWQ, T4 x2)
+## Measured (2026-11-29/30, Qwen2.5-32B-Instruct-AWQ, T4 x2)
 
 - **Ready about 5 min after the session starts:** unpack 40 s, model download
   80 s, vLLM start with CUDA graphs about 2 min.
 - **About 10–11 tokens/s for generation.** A 2.7k-token prompt with a
   170-token JSON answer takes about 22 s. JSON mode works (outlines backend).
-- **Question generation (8 fastapi items, Groq `gpt-oss-120b` judging):**
-  5 of 8 accepted in 8.5 min, a 36% acceptance rate. That's lower than with
-  `gpt-oss-120b` generating, as expected for a 32B model.
+- **Question generation, full fastapi sample** (checker Groq `qwen3.8-27b`,
+  judge Groq `gpt-oss-120b`): 97 of 100 accepted, a 75% acceptance rate, in
+  91 min. Single-hop items pass far more often than two-hop ones.
+- **Answering 97 questions through the backend:** median 38 s and p90 70 s per
+  answer (slowest 99 s, which streaming keeps under the tunnel's limit). About
+  1 h 15 min of GPU time for all 97.
+- **Queue:** the T4 x2 queue was minutes in the morning and evening (IST), and
+  hours around midnight.
 
 ## If something fails
 
@@ -99,3 +104,14 @@ flowchart LR
 - **The status call sometimes reports `error` for a run that's still going.**
   A finished state only counts when it's read twice in a row, and only once
   the new run has been seen.
+- **The status call can stay stale for a whole session.** Once, it reported
+  `queued` and then the previous run's `complete` while the new session was
+  serving, so `up` gave up and the session idled until its idle limit. If `up`
+  reports the session ended but `kaggle status` or the notebook page shows it
+  running, follow the live log, which doesn't depend on the status call:
+  `uv run kaggle kernels logs -f <you>/rie-vllm-server`. Copy the URL from the
+  `RIE_ENDPOINT` line into `KAGGLE_BASE_URL` in `.env`. A planned fix makes `up`
+  follow the log instead of the status.
+- **The tunnel can drop briefly** (an `APIConnectionError` mid-run). Check with
+  `llm ping kaggle`; if it answers, rerun the same command, and finished calls
+  come from the cache.
