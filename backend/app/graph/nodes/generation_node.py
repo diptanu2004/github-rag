@@ -6,20 +6,16 @@ from ...services.context_service import (
     CONTEXT_TOKEN_BUDGET,
     MODEL_CONTEXT_TOKENS,
 )
-from ...services.llm_factory import get_llm
+from ...services.llm_factory import classify_llm_error, get_llm, scrub_key
+from ...services.source_paths import display_path, display_repo, redact_local_paths, repo_index
 
-# Built on first use, not at import: importing the graph shouldn't need provider
-# credentials, and an evaluation run passes its own model (generation_node(state, llm=...)).
-_llm = None
-
-
+# Built per request, not at import or once: importing the graph shouldn't need
+# provider credentials, each visitor can bring their own key (BYOK), and an
+# evaluation run passes its own model (generation_node(state, llm=...)).
 def _default_llm():
-    global _llm
-    if _llm is None:
-        # Observed real answers peak around 1330 tokens; without a cap the small
-        # quantised Colab model can ramble past any client timeout.
-        _llm = get_llm(colab_max_tokens=1536)
-    return _llm
+    # Observed real answers peak around 1330 tokens; without a cap the small
+    # quantised Colab model can ramble past any client timeout.
+    return get_llm(colab_max_tokens=1536)
 
 # Phrases providers use when a prompt is too long:
 #   vLLM / OpenAI: "This model's maximum context length is ...", code context_length_exceeded
@@ -60,10 +56,11 @@ def generation_node(state, llm=None):
     docs = state["retrieved_chunks"]
     history = state.get("chat_history", [])
 
-    # 🔥 format chat history
-    history_text = "\n".join([
+    # 🔥 format chat history. Turns saved before paths were made relative can
+    # still hold absolute ones, so scrub them rather than show them to the model.
+    history_text = redact_local_paths("\n".join([
         f"{m['role']}: {m['content']}" for m in history[-5:]
-    ])
+    ]))
 
     # 🔥 format retrieved context, capped by tokens rather than by chunk count.
     # merge_node already budgets, but a reuse_context turn reaches generation
@@ -71,10 +68,14 @@ def generation_node(state, llm=None):
     history_tokens = estimate_tokens(history_text)
     budget = max(CONTEXT_TOKEN_BUDGET - history_tokens, MODEL_CONTEXT_TOKENS // 10)
 
+    # Repo names and repo-relative paths: the model cites what it is shown, so an
+    # absolute path here ends up in the answer.
+    repos = repo_index()
+
     def format_docs(selected):
         return "\n\n".join([
-            f"[Repo: {d['metadata'].get('repo_id', 'unknown')}] "
-            f"[File: {d['metadata'].get('source', '')}] "
+            f"[Repo: {display_repo(d['metadata'].get('repo_id'), repos)}] "
+            f"[File: {display_path(d['metadata'], repos)}] "
             f"(Lines {d['metadata'].get('start_line', '?')}-{d['metadata'].get('end_line', '?')})\n"
             f"{d['content']}"
             for d in selected
@@ -97,7 +98,8 @@ If the answer is not in the context, say you don't know.
 
 If you can provide code examples, do so.
 
-Also include code snippets from the retrieved context if relevant, and cite the source file and repo.
+Also include code snippets from the retrieved context if relevant, and cite the source file and repo,
+using the file path exactly as given in [File: ...].
 
 FORMAT YOUR RESPONSE IN CLEAN MARKDOWN:
 - Use headings (##, ###)
@@ -145,7 +147,11 @@ Answer:
         elapsed_ms = (time.perf_counter() - start_time) * 1000.0
         telemetry = state.get("telemetry", {})
         telemetry.setdefault("timing", {})["generation_ms"] = elapsed_ms
-        telemetry["generation_error"] = f"{type(error).__name__}: {error}"
+        telemetry["generation_error"] = scrub_key(f"{type(error).__name__}: {error}")
+        # What the chat route tells the visitor (a rejected key, a quota, ...).
+        status, message = classify_llm_error(error)
+        telemetry["generation_error_status"] = status
+        telemetry["generation_error_message"] = message
         telemetry["generation_degraded"] = degraded
 
         return {
@@ -180,9 +186,10 @@ Answer:
 
     print("LLM generation finished!")
 
+    answer = redact_local_paths(response.content)
     updated_history = history + [
         {"role": "user", "content": query},
-        {"role": "assistant", "content": response.content}
+        {"role": "assistant", "content": answer}
     ]
 
     elapsed_ms = (time.perf_counter() - start_time) * 1000.0
@@ -195,14 +202,15 @@ Answer:
     telemetry["context_tokens"] = context_tokens
     telemetry["context_chunks"] = len(fitted)
     telemetry["generation_degraded"] = degraded
-    telemetry.pop("generation_error", None)
+    for key in ("generation_error", "generation_error_status", "generation_error_message"):
+        telemetry.pop(key, None)
 
     # Let's also calculate the total graph time since router_ms or by a final pass?
     # Actually total request latency is best measured outside graph or at the end.
 
     return {
         **state,
-        "answer": response.content,
+        "answer": answer,
         "chat_history": updated_history,
         "telemetry": telemetry
     }

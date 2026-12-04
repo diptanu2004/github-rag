@@ -8,6 +8,8 @@ from ...data.repos.repos_manager import get_repo, mark_indexed
 
 import os
 
+from ..services.deployment import IndexingRejected
+
 
 def sanitize_metadata(metadata):
     clean = {}
@@ -50,7 +52,7 @@ def create_repo_embedding(chunks):
 
     return repo_embedding
 
-def run_indexing(repo_url: str, repo_id: str, subdirectory: str = ""):
+def run_indexing(repo_url: str, repo_id: str, subdirectory: str = "", limits=None):
     """
     End-to-end indexing pipeline:
     1. Clone repo
@@ -75,8 +77,22 @@ def run_indexing(repo_url: str, repo_id: str, subdirectory: str = ""):
     # Step 2: Get all relevant files
     files = get_all_files(repo_path, subdirectory)
 
+    # Caps for public servers (deployment.index_limits); 0 or missing = no cap.
+    limits = limits or {}
+    max_file_kb = limits.get("max_file_kb") or 0
+    if max_file_kb:
+        too_big = [f for f in files if os.path.getsize(f) > max_file_kb * 1024]
+        if too_big:
+            print(f"⚠️ Skipping {len(too_big)} file(s) over {max_file_kb} KB")
+            files = [f for f in files if f not in set(too_big)]
+
     if not files:
-        raise Exception("No valid files found for indexing.")
+        raise IndexingRejected("No indexable files found (Python, Markdown, notebooks, and similar).")
+
+    max_files = limits.get("max_files") or 0
+    if max_files and len(files) > max_files:
+        raise IndexingRejected(f"The repository has {len(files)} indexable files; this server indexes up to "
+                               f"{max_files}. Try a subfolder.")
 
     print(f"📄 Found {len(files)} files")
 
@@ -98,7 +114,12 @@ def run_indexing(repo_url: str, repo_id: str, subdirectory: str = ""):
             print(f"⚠️ Skipping file {file_path}: {e}")
 
     if not all_chunks:
-        raise Exception("No chunks generated.")
+        raise IndexingRejected("No content could be extracted from the repository's files.")
+
+    max_chunks = limits.get("max_chunks") or 0
+    if max_chunks and len(all_chunks) > max_chunks:
+        raise IndexingRejected(f"The repository splits into {len(all_chunks)} chunks; this server indexes up to "
+                               f"{max_chunks}. Try a subfolder.")
 
     print(f"🧩 Generated {len(all_chunks)} chunks")
 

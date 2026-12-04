@@ -1,3 +1,30 @@
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+/* Markdown in assistant answers. The typography plugin isn't installed, and
+   Tailwind's preflight strips list markers and heading sizes, so restore them. */
+@layer components {
+  .md { @apply text-[0.9375rem] leading-relaxed text-gray-900 break-words; }
+  .md > :first-child { @apply mt-0; }
+  .md > :last-child { @apply mb-0; }
+  .md p { @apply my-2; }
+  .md h1 { @apply mt-4 mb-2 text-xl font-semibold; }
+  .md h2 { @apply mt-4 mb-2 text-lg font-semibold; }
+  .md h3, .md h4 { @apply mt-3 mb-1 text-base font-semibold; }
+  .md ul { @apply my-2 list-disc pl-6; }
+  .md ol { @apply my-2 list-decimal pl-6; }
+  .md li { @apply my-1; }
+  .md li > p { @apply my-0; }
+  .md a { @apply text-blue-600 underline hover:text-blue-800; }
+  .md blockquote { @apply my-2 border-l-4 border-gray-300 pl-3 text-gray-600; }
+  .md hr { @apply my-4 border-gray-200; }
+  .md strong { @apply font-semibold; }
+  .md-table { @apply my-3 overflow-x-auto; }
+  .md table { @apply border-collapse text-sm; }
+  .md th, .md td { @apply border border-gray-300 px-2 py-1 text-left align-top; }
+  .md th { @apply bg-gray-100 font-semibold; }
+  .md-inline-code {
+    @apply rounded bg-gray-100 px-1 py-0.5 font-mono text-[0.85em] text-rose-700;
+    overflow-wrap: anywhere;
+  }
+}

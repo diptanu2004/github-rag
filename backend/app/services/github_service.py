@@ -15,6 +15,8 @@ NO_SYMLINKS_ENV = {
     "GIT_CONFIG_COUNT": "1",
     "GIT_CONFIG_KEY_0": "core.symlinks",
     "GIT_CONFIG_VALUE_0": "false",
+    # A private or missing repo must fail, not hang the server on a password prompt.
+    "GIT_TERMINAL_PROMPT": "0",
 }
 
 
@@ -31,6 +33,7 @@ def clone_repo(repo_url: str, repo_id: str) -> str:
         return local_path  # already cloned
 
     os.makedirs(REPO_DIR, exist_ok=True)
-    Repo.clone_from(repo_url, local_path, env=NO_SYMLINKS_ENV)
+    # Latest commit only: indexing reads the working tree, never the history.
+    Repo.clone_from(repo_url, local_path, env=NO_SYMLINKS_ENV, depth=1)
 
     return local_path

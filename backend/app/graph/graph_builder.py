@@ -1,7 +1,4 @@
 from langgraph.graph import StateGraph
-from langgraph.checkpoint.sqlite import SqliteSaver
-import sqlite3
-import os
 
 from .state import GraphState
 from .nodes.repo_selector_node import repo_selector_node
@@ -10,17 +7,7 @@ from .nodes.merge_node import merge_node
 from .nodes.generation_node import generation_node
 from .nodes.conversation_router_node import conversation_router_node
 from .nodes.rewrite_node import rewrite_node
-import os
-import sqlite3
-from langgraph.checkpoint.sqlite import SqliteSaver
-
-BASE_PATH = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../"))
-DB_PATH = os.path.join(BASE_PATH, "data", "graph_checkpoints.db")
-
-os.makedirs(os.path.dirname(DB_PATH), exist_ok=True)
-
-conn = sqlite3.connect(DB_PATH, check_same_thread=False)
-checkpointer = SqliteSaver(conn)
+from .checkpoints import checkpointer
 
 def route_after_conversation(state):
     action = state.get("route_action", "retrieve")

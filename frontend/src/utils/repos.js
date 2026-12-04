@@ -15,27 +15,37 @@ export function repoName(repo) {
   return repo.subdir ? `${name}/${repo.subdir}` : name;
 }
 
-// Falls back to the raw id so a repo that was deleted from the registry still
-// renders something in an old chat.
-export function repoNameById(repos, repo_id) {
-  const match = (repos || []).find((r) => r.repo_id === repo_id);
-  return match ? repoName(match) : repo_id;
+export function findRepo(repos, repo_id) {
+  return (repos || []).find((r) => r.repo_id === repo_id);
 }
 
-export function chatTitle(chat, repos) {
+// A chat can outlive a repo deleted from the registry. Its id is a meaningless
+// md5 prefix, so show a label instead of the hash.
+export function repoNameById(repos, repo_id) {
+  const match = findRepo(repos, repo_id);
+  return match ? repoName(match) : "removed repo";
+}
+
+// Titles come from the opening question; repo names already show as chips.
+export function chatTitle(chat) {
   if (chat?.title) return chat.title;
 
   const firstQuestion = chat?.messages?.find((m) => m.role === "user")?.content;
-  if (!firstQuestion) return "New Chat";
-
-  return buildChatTitle(repos, chat.repo_ids, firstQuestion);
+  return firstQuestion ? buildChatTitle(firstQuestion) : "New chat";
 }
 
-export function buildChatTitle(repos, repo_ids, question) {
-  const names = (repo_ids || []).map((id) => repoNameById(repos, id));
-  const trimmed = question.trim();
-  const shortened =
-    trimmed.length > 60 ? `${trimmed.slice(0, 60).trimEnd()}…` : trimmed;
+export function buildChatTitle(question, maxLength = 48) {
+  const text = String(question || "")
+    .replace(/`+/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!text) return "New chat";
 
-  return names.length ? `${names.join(", ")} — ${shortened}` : shortened;
+  const capitalised = text[0].toUpperCase() + text.slice(1);
+  if (capitalised.length <= maxLength) return capitalised;
+
+  // Cut at a word boundary when one is reasonably close to the limit.
+  const cut = capitalised.slice(0, maxLength);
+  const space = cut.lastIndexOf(" ");
+  return `${(space > maxLength * 0.6 ? cut.slice(0, space) : cut).trimEnd()}…`;
 }

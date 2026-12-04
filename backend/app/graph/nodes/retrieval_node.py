@@ -1,5 +1,6 @@
 from ...services.embedding_service import embed_query
 from ...services.retrieval_service import retrieve_chunks
+from ...services.source_paths import display_path, redact_local_paths, repo_index
 import re
 import time
 
@@ -93,12 +94,14 @@ def retrieval_node(state):
     telemetry["retrieval_performed"] = True
     
     # Serialize retrieved documents cleanly for evaluation payload without the gigantic string content
+    # Telemetry goes back to the client, so paths are repo-relative.
+    repos = repo_index()
     retrieved_docs_telemetry = []
     for rank, c in enumerate(all_chunks, start=1):
         retrieved_docs_telemetry.append({
             "rank": rank,
-            "file_path": c["metadata"].get("source", c["metadata"].get("filename", "unknown")),
-            "chunk_id": c["metadata"].get("chunk_id", "unknown"),
+            "file_path": display_path(c["metadata"], repos),
+            "chunk_id": redact_local_paths(c["metadata"].get("chunk_id", "unknown")),
             "score": 1.0 - c.get("distance", 1.0)  # cosine similarity; see retrieval_service
         })
         

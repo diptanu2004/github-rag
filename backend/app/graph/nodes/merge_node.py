@@ -4,6 +4,7 @@ from ...services.context_service import (
     fit_to_budget,
     estimate_tokens,
 )
+from ...services.source_paths import display_path, redact_local_paths, repo_index
 
 
 def merge_node(state):
@@ -33,11 +34,12 @@ def merge_node(state):
     # What the generator is actually grounded on. The `documents` list above is
     # the pre-merge candidate pool, so grading retrieval on it overstates what
     # reached the model.
+    repos = repo_index()
     telemetry["retrieval"]["context_documents"] = [
         {
             "rank": rank,
-            "file_path": c["metadata"].get("source", c["metadata"].get("filename", "unknown")),
-            "chunk_id": c["metadata"].get("chunk_id", "unknown"),
+            "file_path": display_path(c["metadata"], repos),
+            "chunk_id": redact_local_paths(c["metadata"].get("chunk_id", "unknown")),
             "symbol": c["metadata"].get("symbol", ""),
             "score": 1.0 - c.get("distance", 1.0),
             "tokens": estimate_tokens(c.get("content", "")),

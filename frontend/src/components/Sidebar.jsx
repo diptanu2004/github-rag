@@ -1,13 +1,23 @@
+import { useState } from "react";
 import { v4 as uuidv4 } from "uuid";
 import {
   indexRepo as indexRepoApi,
   deleteRepo as deleteRepoApi,
   deleteChat as deleteChatApi,
+  errorMessage,
   listRepos,
 } from "../api/api";
 import { chatTitle, repoName } from "../utils/repos";
 
-export default function Sidebar({ chats, setChats, setActiveChat, repos = [], setRepos }) {
+export default function Sidebar({
+  chats, setChats, activeChat, setActiveChat, repos = [], setRepos,
+  config = null, llm = null, needsKey = false, openSettings = () => {},
+}) {
+  const [indexing, setIndexing] = useState(false);
+  // Until the server config loads, behave like a local server.
+  const canIndex = config?.allow_indexing ?? true;
+  const canDelete = config?.allow_repo_delete ?? true;
+  const providerLabel = llm ? config?.providers?.[llm.provider]?.label || llm.provider : null;
 
   const refreshRepos = () =>
     listRepos()
@@ -29,21 +39,24 @@ export default function Sidebar({ chats, setChats, setActiveChat, repos = [], se
   };
 
   const indexRepo = async () => {
-    const repo_url = prompt("Enter repo URL:");
-    const subdir = prompt("Enter subdirectory (optional):");
-
+    const hint = config?.index_github_only ? " (a public https://github.com/owner/repo)" : "";
+    const repo_url = prompt(`Repository URL${hint}:`);
     if (!repo_url) return;
+    const subdir = prompt("Subfolder to index (optional, e.g. src/pkg):");
 
+    setIndexing(true);
     try {
-        await indexRepoApi(repo_url, subdir || "");
-        await refreshRepos();
-
-        alert("Repo indexed successfully!");
+      const res = await indexRepoApi(repo_url.trim(), (subdir || "").trim());
+      await refreshRepos();
+      alert(res.data?.message === "Repo already indexed" ? "That repo is already indexed." : "Repo indexed!");
     } catch (e) {
-        console.error(e);
-        alert("Indexing failed");
+      console.error(e);
+      alert(`Indexing failed: ${errorMessage(e)}`);
+    } finally {
+      setIndexing(false);
     }
-    };
+  };
+
   // 🔥 pick the repo by name; the md5 repo_id stays an implementation detail
   const deleteRepo = async (repo_id) => {
     if (!repo_id) return;
@@ -58,7 +71,7 @@ export default function Sidebar({ chats, setChats, setActiveChat, repos = [], se
         alert("Repo deleted!");
     } catch (e) {
         console.error(e);
-        alert("Delete failed");
+        alert(`Delete failed: ${errorMessage(e)}`);
     }
   };
   const deleteChat = async (chat_id) => {
@@ -76,47 +89,67 @@ export default function Sidebar({ chats, setChats, setActiveChat, repos = [], se
   };
 
   return (
-    <div className="w-72 h-full bg-gray-900 text-white p-4">
+    <div className="flex h-full w-72 shrink-0 flex-col bg-gray-900 p-4 text-white">
 
       <div className="space-y-2 mb-4">
         <button onClick={newChat} className="w-full bg-green-600 p-2 rounded">
           + New Chat
         </button>
 
-        <button onClick={indexRepo} className="w-full bg-blue-600 p-2 rounded">
-          + Index Repo
-        </button>
+        {canIndex && (
+          <button
+            onClick={indexRepo}
+            disabled={indexing}
+            className="w-full bg-blue-600 p-2 rounded disabled:opacity-60"
+          >
+            {indexing ? "Indexing… (can take a few minutes)" : "+ Index Repo"}
+          </button>
+        )}
 
-        <select
-          onChange={(e) => {
-            deleteRepo(e.target.value);
-            e.target.value = "";
-          }}
-          className="w-full bg-red-600 p-2 rounded"
-          defaultValue=""
-        >
-          <option value="" disabled>🗑 Delete Repo</option>
+        {canDelete && (
+          <select
+            onChange={(e) => {
+              deleteRepo(e.target.value);
+              e.target.value = "";
+            }}
+            className="w-full bg-red-600 p-2 rounded"
+            defaultValue=""
+          >
+            <option value="" disabled>🗑 Delete Repo</option>
 
-          {repos.map((r) => (
-            <option key={r.repo_id} value={r.repo_id}>
-              {repoName(r)}
-            </option>
-          ))}
-        </select>
+            {repos.map((r) => (
+              <option key={r.repo_id} value={r.repo_id}>
+                {repoName(r)}
+              </option>
+            ))}
+          </select>
+        )}
       </div>
 
+      <div className="min-h-0 flex-1 overflow-y-auto">
       <div className="space-y-2">
-        {chats.map(chat => (
+        {chats.map(chat => {
+          const names = (chat.repo_ids || [])
+            .map(id => repos.find(r => r.repo_id === id))
+            .filter(Boolean)
+            .map(repoName);
+          return (
           <div
             key={chat.id}
-            className="flex items-center justify-between p-2 hover:bg-gray-700 cursor-pointer rounded"
+            className={`flex items-center justify-between p-2 hover:bg-gray-700 cursor-pointer rounded ${
+              chat.id === activeChat?.id ? "bg-gray-700" : ""
+            }`}
           >
             {/* Chat click */}
             <div
               onClick={() => setActiveChat(chat)}
-              className="flex-1 truncate"
+              className="min-w-0 flex-1"
+              title={chatTitle(chat)}
             >
-              {chatTitle(chat, repos)}
+              <div className="truncate">{chatTitle(chat)}</div>
+              {names.length > 0 && (
+                <div className="truncate text-xs text-gray-400">{names.join(", ")}</div>
+              )}
             </div>
 
             {/* Delete button */}
@@ -130,8 +163,26 @@ export default function Sidebar({ chats, setChats, setActiveChat, repos = [], se
               🗑
             </button>
           </div>
-        ))}
+          );
+        })}
       </div>
+      </div>
+
+      {config && (
+        <button
+          onClick={openSettings}
+          className={`mt-3 w-full rounded p-2 text-left text-sm ${
+            needsKey ? "bg-yellow-500 text-black" : "bg-gray-800 hover:bg-gray-700"
+          }`}
+        >
+          {llm ? (
+            <>
+              🔑 {providerLabel}
+              <span className="block truncate text-xs text-gray-400">{llm.model}</span>
+            </>
+          ) : needsKey ? "🔑 Add your API key" : "🔑 Use your own API key"}
+        </button>
+      )}
 
     </div>
   );

@@ -2,12 +2,9 @@ from pydantic import BaseModel, Field
 from typing import Literal
 import time
 
-from ...services.llm_factory import get_llm, structured_output_kwargs
+from ...services.llm_factory import get_llm, invoke_llm, structured_output_kwargs
+from ...services.source_paths import redact_local_paths
 
-# The router only emits a short structured decision.
-llm = get_llm(colab_max_tokens=512)
-
-STRUCTURED_KWARGS = structured_output_kwargs()
 
 class RouterDecision(BaseModel):
     action: Literal["reuse_context", "retrieve", "rewrite_and_retrieve"] = Field(
@@ -28,7 +25,8 @@ def conversation_router_node(state):
             "rewritten_query": ""
         }
         
-    history_text = "\n".join([f"{m['role']}: {m['content']}" for m in history[-5:]])
+    # Older turns can hold absolute local paths; keep them away from the provider.
+    history_text = redact_local_paths("\n".join([f"{m['role']}: {m['content']}" for m in history[-5:]]))
     
     prompt = f"""You are a conversation router for a GitHub repository retrieval system.
     
@@ -48,8 +46,11 @@ def conversation_router_node(state):
     
     start_time = time.perf_counter()
     print("Calling LLM in conversation router...")
-    structured_llm = llm.with_structured_output(RouterDecision, **STRUCTURED_KWARGS)
-    decision = structured_llm.invoke(prompt)
+    # Built per request: the model and key can be the visitor's own (BYOK).
+    # The router only emits a short structured decision.
+    llm = get_llm(colab_max_tokens=512)
+    structured_llm = llm.with_structured_output(RouterDecision, **structured_output_kwargs())
+    decision = invoke_llm(structured_llm, prompt)
     
     elapsed_ms = (time.perf_counter() - start_time) * 1000.0
     print(f"ROUTER DECISION: {decision.action} ({elapsed_ms:.1f}ms)")
