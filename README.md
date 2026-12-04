@@ -158,7 +158,7 @@ tests/               pytest suite for the backend's path safety and the eval har
 ## Tests
 
 ```bash
-uv run pytest            # 267 tests; two symlink tests skip on Windows without admin rights
+uv run pytest            # 276 tests; two symlink tests skip on Windows without admin rights
 ```
 
 ## Security notes

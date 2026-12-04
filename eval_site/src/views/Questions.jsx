@@ -6,6 +6,21 @@ import { Badge, outcomeBadge, retrievalBadge, Section } from '../components/ui'
 import { go } from '../data'
 import { pct, short, STYLE_NAMES, TYPE_NAMES } from '../format'
 
+// Answers are model output shaped by untrusted repo text. A markdown image
+// would load by itself (a request to whatever host the text named), so images
+// are shown as a note instead; links open without a referrer.
+const ANSWER_COMPONENTS = {
+  img: ({ alt }) => <span className="muted text-xs">[image not shown{alt ? `: ${alt}` : ''}]</span>,
+  a: ({ href, children }) =>
+    /^(https?:|mailto:)/i.test(href || '') ? (
+      <a href={href} target="_blank" rel="noopener noreferrer nofollow" referrerPolicy="no-referrer">
+        {children}
+      </a>
+    ) : (
+      <span>{children}</span>
+    ),
+}
+
 const LABEL_COLOR = { stated: 'green', partial: 'amber', missing: 'red', contradicted: 'red' }
 
 function Filters({ f, set, types }) {
@@ -115,7 +130,7 @@ function Detail({ q }) {
         <div>
           <h3 className="mb-2 text-sm font-semibold">Answer</h3>
           <div className="card prose-answer max-h-[32rem] overflow-auto p-4 text-sm leading-relaxed">
-            <ReactMarkdown remarkPlugins={[remarkGfm]}>{full.answer}</ReactMarkdown>
+            <ReactMarkdown remarkPlugins={[remarkGfm]} components={ANSWER_COMPONENTS}>{full.answer}</ReactMarkdown>
           </div>
         </div>
       )}

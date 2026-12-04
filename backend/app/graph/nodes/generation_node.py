@@ -8,6 +8,7 @@ from ...services.context_service import (
 )
 from ...services.llm_factory import classify_llm_error, get_llm, scrub_key
 from ...services.source_paths import display_path, display_repo, redact_local_paths, repo_index
+from ...services.answer_safety import strip_markdown_images
 
 # Built per request, not at import or once: importing the graph shouldn't need
 # provider credentials, each visitor can bring their own key (BYOK), and an
@@ -186,7 +187,9 @@ Answer:
 
     print("LLM generation finished!")
 
-    answer = redact_local_paths(response.content)
+    # No local paths, and no images: an image would load by itself in any client
+    # that renders the answer, and injected repo text can choose its URL.
+    answer = strip_markdown_images(redact_local_paths(response.content))
     updated_history = history + [
         {"role": "user", "content": query},
         {"role": "assistant", "content": answer}
